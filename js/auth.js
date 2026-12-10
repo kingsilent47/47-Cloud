@@ -41,6 +41,20 @@ export function initAuthEvents(loadFilesCallback) {
                 loadFilesCallback();
             }
         }
+
+        const googleBtn = document.getElementById('google-signin-btn');
+        if (googleBtn) {
+            googleBtn.addEventListener('click', async () => {
+                ui.showAuthMessage('');
+                const { error } = await db.auth.signInWithOAuth({
+                    provider: 'google',
+                    options: {
+                        redirectTo: window.location.origin
+                    }
+            });
+            if (error) ui.showAuthMessage(error.message, true);
+        });
+    }
     });
 
     signupToggleBtn.addEventListener('click', () => {
