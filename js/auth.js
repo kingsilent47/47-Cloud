@@ -9,7 +9,7 @@ export async function checkSession() {
     const { data: { session } } = await db.auth.getSession();
     if (session) {
         ui.showDashboardView();
-        return true; 
+        return true;
     } else {
         ui.showAuthView();
         return false;
@@ -21,9 +21,9 @@ export function initAuthEvents(loadFilesCallback) {
         e.preventDefault();
         const email = document.getElementById('email').value;
         const password = document.getElementById('password').value;
-        
+
         ui.showAuthMessage('Processing...');
-        
+
         if (isSignUp) {
             const { error } = await db.auth.signUp({ email, password });
             if (error) ui.showAuthMessage(error.message, true);
@@ -41,21 +41,27 @@ export function initAuthEvents(loadFilesCallback) {
                 loadFilesCallback();
             }
         }
+    });
 
-        const googleBtn = document.getElementById('google-signin-btn');
-        if (googleBtn) {
-            googleBtn.addEventListener('click', async () => {
-                ui.showAuthMessage('');
+    const googleBtn = document.getElementById('google-signin-btn');
+    if (googleBtn) {
+        googleBtn.addEventListener('click', async () => {
+            ui.showAuthMessage('');
+            try {
                 const { error } = await db.auth.signInWithOAuth({
                     provider: 'google',
-                    options: {
-                        redirectTo: window.location.origin
-                    }
-            });
-            if (error) ui.showAuthMessage(error.message, true);
+                    options: { redirectTo: window.location.origin }
+                });
+                if (error) {
+                    console.error('Supabase OAuth error:', error);
+                    ui.showAuthMessage(error.message, true);
+                }
+            } catch (err) {
+                console.error('Unexpected OAuth error:', err);
+                ui.showAuthMessage('An unexpected error occurred.', true);
+            }
         });
     }
-    });
 
     signupToggleBtn.addEventListener('click', () => {
         isSignUp = !isSignUp;
