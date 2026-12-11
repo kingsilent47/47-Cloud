@@ -514,3 +514,84 @@ DANGER ZONE (ACCOUNT DELETION)
     color: var(--danger);
     border-bottom-color: var(--danger);
 }
+/* =========================================
+DARK MODE
+========================================= */
+body.dark {
+    --bg: #0a0a0a;
+    --surface: #141414;
+    --text: #f5f5f5;
+    --muted: #a3a3a3;
+    --border: #262626;
+    --primary: #f5f5f5;
+    --primary-text: #0a0a0a;
+    --hover: #1f1f1f;
+}
+
+body.dark .loading-overlay { background: rgba(10,10,10,0.9); }
+body.dark .preview-backdrop { background: rgba(0,0,0,0.85); }
+
+/* Dark mode toggle */
+.theme-toggle {
+    background: none;
+    border: 1px solid var(--border);
+    color: var(--text);
+    padding: 8px 12px;
+    font-size: 13px;
+    cursor: pointer;
+    display: flex;
+    align-items: center;
+    gap: 8px;
+}
+
+.theme-toggle:hover { background: var(--hover); }
+
+/* =========================================
+FILE-TYPE ICONS
+========================================= */
+.file-icon {
+    width: 18px;
+    height: 18px;
+    flex-shrink: 0;
+    color: var(--muted);
+}
+
+.file-icon.image { color: #3b82f6; }
+.file-icon.video { color: #ef4444; }
+.file-icon.document { color: #10b981; }
+.file-icon.archive { color: #f59e0b; }
+
+/* =========================================
+EMPTY-STATE ART
+========================================= */
+.empty-state {
+    text-align: center;
+    padding: 64px 24px;
+    color: var(--muted);
+}
+
+.empty-state svg {
+    width: 80px;
+    height: 80px;
+    margin-bottom: 24px;
+    opacity: 0.4;
+}
+
+.empty-state h3 {
+    font-size: 16px;
+    font-weight: 600;
+    margin-bottom: 8px;
+    color: var(--text);
+}
+
+.empty-state p {
+    font-size: 14px;
+}
+
+/* =========================================
+RELATIVE TIMESTAMP TOOLTIP
+========================================= */
+.relative-time {
+    cursor: help;
+    border-bottom: 1px dotted var(--muted);
+}
