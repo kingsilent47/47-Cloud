@@ -14,6 +14,10 @@ const contextMenu = document.getElementById('context-menu');
 const breadcrumbsContainer = document.getElementById('breadcrumbs');
 const newFolderBtn = document.getElementById('new-folder-btn');
 const quickNewFolderBtn = document.getElementById('quick-new-folder');
+const uploadPanel = document.getElementById('upload-panel');
+const uploadList = document.getElementById('upload-list');
+const uploadPanelClose = document.getElementById('upload-panel-close');
+const filesCard = document.querySelector('.files-card');
 
 let currentView = 'all';
 let currentSort = 'date-desc';
@@ -26,6 +30,7 @@ let favoritesCache = [];
 let allFilesCache = [];
 let allFoldersCache = [];
 let sharedFilesCache = [];
+let sharedByMeCache = [];
 let selectedFile = null;
 
 const escapeHtml = (value) => String(value)
@@ -67,6 +72,72 @@ function toggleFavorite(name) {
     renderFilteredFiles();
 }
 
+/* ---------- Upload queue with progress ---------- */
+function showUploadPanel() { if (uploadPanel) uploadPanel.classList.remove('hidden'); }
+function hideUploadPanel() {
+    if (uploadPanel) uploadPanel.classList.add('hidden');
+    if (uploadList) uploadList.innerHTML = '';
+}
+function createUploadRow(name) {
+    const row = document.createElement('div');
+    row.className = 'upload-row';
+    row.innerHTML = `<div class="upload-row-top"><span class="upload-name"></span><span class="upload-pct">0%</span></div><div class="upload-bar"><div class="upload-fill"></div></div>`;
+    row.querySelector('.upload-name').textContent = name;
+    uploadList.appendChild(row);
+    return row;
+}
+function setProgress(row, pct) {
+    row.querySelector('.upload-fill').style.width = `${pct}%`;
+    row.querySelector('.upload-pct').textContent = `${Math.round(pct)}%`;
+}
+function markRow(row, ok, label) {
+    row.classList.add(ok ? 'done' : 'failed');
+    row.querySelector('.upload-pct').textContent = label;
+}
+function putWithProgress(url, file, onProgress) {
+    return new Promise((resolve, reject) => {
+        const xhr = new XMLHttpRequest();
+        xhr.open('PUT', url);
+        if (file.type) xhr.setRequestHeader('Content-Type', file.type);
+        xhr.upload.onprogress = (e) => { if (e.lengthComputable) onProgress((e.loaded / e.total) * 100); };
+        xhr.onload = () => {
+            if (xhr.status >= 200 && xhr.status < 300) resolve();
+            else reject(new Error(`R2 ${xhr.status}`));
+        };
+        xhr.onerror = () => reject(new Error('Network error'));
+        xhr.send(file);
+    });
+}
+async function uploadFiles(fileListObj) {
+    const files = Array.from(fileListObj || []);
+    if (!files.length) return;
+    showUploadPanel();
+    const { data: { user } } = await db.auth.getUser();
+    let succeeded = 0;
+    for (const file of files) {
+        if (file.size > MAX_BYTES) {
+            notifications.add(`${file.name} is larger than the 5 GB single-upload limit.`, 'error');
+            continue;
+        }
+        const row = createUploadRow(file.name);
+        try {
+            const { url } = await api('/.netlify/functions/r2-presign', {
+                action: 'upload', fileName: file.name, userId: user.id, folderId: currentFolderId
+            });
+            await putWithProgress(url, file, (p) => setProgress(row, p));
+            markRow(row, true, '100%');
+            succeeded++;
+        } catch (err) {
+            markRow(row, false, 'Failed');
+            notifications.add(`Failed to upload ${file.name}: ${err.message}`, 'error');
+        }
+    }
+    if (succeeded > 0) {
+        notifications.add(`${succeeded} file${succeeded > 1 ? 's' : ''} uploaded successfully.`, 'success');
+        loadDirectory();
+    }
+}
+
 export function initStorageEvents() {
     notifications.init();
 
@@ -74,39 +145,25 @@ export function initStorageEvents() {
     if (quickUploadBtn) quickUploadBtn.addEventListener('click', () => fileInput.click());
     if (newFolderBtn) newFolderBtn.addEventListener('click', () => createFolder());
     if (quickNewFolderBtn) quickNewFolderBtn.addEventListener('click', () => createFolder());
+    if (uploadPanelClose) uploadPanelClose.addEventListener('click', hideUploadPanel);
 
     fileInput.addEventListener('change', async () => {
-        const file = fileInput.files[0];
-        if (!file) return;
-
-        if (file.size > MAX_BYTES) {
-            notifications.add(`${file.name} is larger than the 5 GB single-upload limit.`, 'error');
-            fileInput.value = '';
-            return;
-        }
-
-        notifications.showLoading(`Uploading ${file.name}...`);
-        try {
-            const { data: { user } } = await db.auth.getUser();
-            const { url } = await api('/.netlify/functions/r2-presign', {
-                action: 'upload',
-                fileName: file.name,
-                userId: user.id,
-                folderId: currentFolderId
-            });
-
-            const uploadRes = await fetch(url, { method: 'PUT', body: file });
-            if (!uploadRes.ok) throw await r2Error(uploadRes);
-
-            notifications.hideLoading();
-            notifications.add(`${file.name} uploaded successfully.`, 'success');
-            loadDirectory();
-        } catch (error) {
-            notifications.hideLoading();
-            notifications.add(`Failed to upload ${file.name}: ${error.message}`, 'error');
-        }
+        await uploadFiles(fileInput.files);
         fileInput.value = '';
     });
+
+    if (filesCard) {
+        filesCard.addEventListener('dragover', (e) => {
+            e.preventDefault();
+            filesCard.classList.add('dragover');
+        });
+        filesCard.addEventListener('dragleave', () => filesCard.classList.remove('dragover'));
+        filesCard.addEventListener('drop', async (e) => {
+            e.preventDefault();
+            filesCard.classList.remove('dragover');
+            await uploadFiles(e.dataTransfer.files);
+        });
+    }
 
     if (searchInput) searchInput.addEventListener('input', () => renderFilteredFiles());
     if (sortSelect) sortSelect.addEventListener('change', (e) => { currentSort = e.target.value; renderFilteredFiles(); });
@@ -135,6 +192,9 @@ export function initStorageEvents() {
             if (view === 'shared') {
                 currentViewTitle.textContent = 'Shared with Me';
                 await loadSharedFiles();
+            } else if (view === 'shared-out') {
+                currentViewTitle.textContent = 'Shared by Me';
+                await loadSharedByMe();
             } else {
                 currentViewTitle.textContent = view === 'favorites' ? 'Favorites' : 'All Files';
                 await loadDirectory();
@@ -143,7 +203,7 @@ export function initStorageEvents() {
     });
 
     ui.fileList.addEventListener('contextmenu', (e) => {
-        if (currentView === 'shared') return;
+        if (currentView === 'shared' || currentView === 'shared-out') return;
         const row = e.target.closest('tr');
         if (!row || !row.dataset.type) return;
         e.preventDefault();
@@ -204,6 +264,10 @@ export function initStorageEvents() {
             await downloadShared(btn.dataset.name, btn.dataset.owner, btn.dataset.folder || null);
             return;
         }
+        if (action === 'revoke-share') {
+            await revokeShare(btn.dataset.id, btn.dataset.name, btn.dataset.email);
+            return;
+        }
 
         const row = btn.closest('tr');
         const name = btn.dataset.name;
@@ -220,6 +284,7 @@ export async function loadDirectory() {
     const { data: { user } } = await db.auth.getUser();
     if (!user) return;
     currentUserId = user.id;
+    notifications.bindUser(user.id);
     loadFavorites();
 
     notifications.showLoading('Loading files...');
@@ -275,7 +340,7 @@ function navigateToBreadcrumb(index) {
 function renderBreadcrumbs() {
     if (!breadcrumbsContainer) return;
     breadcrumbsContainer.innerHTML = '';
-    if (currentView === 'shared') {
+    if (currentView === 'shared' || currentView === 'shared-out') {
         breadcrumbsContainer.classList.add('hidden');
         return;
     }
@@ -344,10 +409,41 @@ async function renameFolder(folderId, oldName) {
     else { notifications.add(`Folder renamed to "${newName}".`, 'success'); loadDirectory(); }
 }
 
+/* ---------- Sharing ---------- */
+async function shareFile(fileName) {
+    const targetEmail = prompt(`Enter the email address to share "${fileName}" with:`);
+    if (!targetEmail || !targetEmail.includes('@')) {
+        notifications.add('Invalid email address. Share cancelled.', 'error');
+        return;
+    }
+    const daysRaw = prompt('Share expiry in days (leave empty for never):');
+    let expiresAt = null;
+    if (daysRaw !== null && daysRaw.trim() !== '') {
+        const days = parseInt(daysRaw, 10);
+        if (!isNaN(days) && days > 0) expiresAt = new Date(Date.now() + days * 86400000).toISOString();
+    }
+
+    notifications.showLoading('Sharing file...');
+    const { data: { user } } = await db.auth.getUser();
+    const filePath = currentFolderId ? `${user.id}/${currentFolderId}/${fileName}` : `${user.id}/${fileName}`;
+    const { error } = await db.from('shared_files').insert({
+        owner_id: user.id,
+        shared_with_email: targetEmail.trim().toLowerCase(),
+        file_name: fileName,
+        file_path: filePath,
+        folder_id: currentFolderId,
+        expires_at: expiresAt
+    });
+    notifications.hideLoading();
+    if (error) notifications.add(`Failed to share: ${error.message}`, 'error');
+    else notifications.add(`Successfully shared ${fileName} with ${targetEmail}`, 'success');
+}
+
 async function loadSharedFiles() {
     const { data: { user } } = await db.auth.getUser();
     if (!user) return;
     currentUserId = user.id;
+    notifications.bindUser(user.id);
 
     notifications.showLoading('Loading shared files...');
     const { data, error } = await db.from('shared_files').select('*').eq('shared_with_email', user.email);
@@ -371,21 +467,81 @@ function renderSharedFiles() {
         return;
     }
 
+    const now = Date.now();
     sharedFilesCache.forEach(file => {
+        const expired = file.expires_at && new Date(file.expires_at).getTime() < now;
         const row = document.createElement('tr');
         row.innerHTML = `
             <td class="name-cell">${escapeHtml(file.file_name)}</td>
             <td>-</td>
             <td class="muted-cell">${new Date(file.created_at).toLocaleDateString()}</td>
-            <td>
-                <button class="action-link" data-action="download-shared"
+            <td>${expired
+                ? '<span class="expired-badge">Expired</span>'
+                : `<button class="action-link" data-action="download-shared"
                     data-name="${escapeHtml(file.file_name)}"
                     data-owner="${escapeHtml(file.owner_id)}"
-                    data-folder="${escapeHtml(file.folder_id || '')}">Download</button>
+                    data-folder="${escapeHtml(file.folder_id || '')}">Download</button>`}
             </td>`;
         ui.fileList.appendChild(row);
     });
     document.getElementById('file-count').textContent = `${sharedFilesCache.length} files`;
+}
+
+async function loadSharedByMe() {
+    const { data: { user } } = await db.auth.getUser();
+    if (!user) return;
+    currentUserId = user.id;
+    notifications.bindUser(user.id);
+
+    notifications.showLoading('Loading outgoing shares...');
+    const { data, error } = await db.from('shared_files').select('*').eq('owner_id', user.id);
+    notifications.hideLoading();
+    if (error) {
+        notifications.add(`Failed to load outgoing shares: ${error.message}`, 'error');
+        sharedByMeCache = [];
+    } else {
+        sharedByMeCache = data || [];
+    }
+    renderSharedByMe();
+}
+
+function renderSharedByMe() {
+    if (!ui.fileList) return;
+    ui.fileList.innerHTML = '';
+
+    if (!sharedByMeCache.length) {
+        ui.fileList.innerHTML = '<tr><td colspan="4" class="empty-cell">You have not shared any files.</td></tr>';
+        document.getElementById('file-count').textContent = '0 shares';
+        return;
+    }
+
+    const now = Date.now();
+    sharedByMeCache.forEach(share => {
+        const expired = share.expires_at && new Date(share.expires_at).getTime() < now;
+        const expiryText = share.expires_at
+            ? (expired ? 'Expired' : `Until ${new Date(share.expires_at).toLocaleDateString()}`)
+            : 'No expiry';
+        const row = document.createElement('tr');
+        row.innerHTML = `
+            <td class="name-cell">${escapeHtml(share.file_name)}</td>
+            <td class="muted-cell">${escapeHtml(share.shared_with_email)}</td>
+            <td class="muted-cell">${expiryText}</td>
+            <td><button class="action-link danger" data-action="revoke-share"
+                data-id="${escapeHtml(share.id)}"
+                data-name="${escapeHtml(share.file_name)}"
+                data-email="${escapeHtml(share.shared_with_email)}">Revoke</button></td>`;
+        ui.fileList.appendChild(row);
+    });
+    document.getElementById('file-count').textContent = `${sharedByMeCache.length} shares`;
+}
+
+async function revokeShare(id, fileName, email) {
+    if (!confirm(`Revoke access to "${fileName}" for ${email}?`)) return;
+    notifications.showLoading('Revoking share...');
+    const { error } = await db.from('shared_files').delete().eq('id', id).eq('owner_id', currentUserId);
+    notifications.hideLoading();
+    if (error) notifications.add(`Failed to revoke: ${error.message}`, 'error');
+    else { notifications.add(`Revoked ${fileName} for ${email}.`, 'success'); loadSharedByMe(); }
 }
 
 async function downloadShared(fileName, ownerId, folderId) {
@@ -403,6 +559,7 @@ async function downloadShared(fileName, ownerId, folderId) {
     }
 }
 
+/* ---------- Files view ---------- */
 function sortFiles(files) {
     const sorted = [...files];
     switch (currentSort) {
@@ -551,28 +708,6 @@ async function deleteFile(fileName) {
         notifications.hideLoading();
         notifications.add(`Failed to delete ${fileName}: ${error.message}`, 'error');
     }
-}
-
-async function shareFile(fileName) {
-    const targetEmail = prompt(`Enter the email address to share "${fileName}" with:`);
-    if (!targetEmail || !targetEmail.includes('@')) {
-        notifications.add('Invalid email address. Share cancelled.', 'error');
-        return;
-    }
-
-    notifications.showLoading('Sharing file...');
-    const { data: { user } } = await db.auth.getUser();
-    const filePath = currentFolderId ? `${user.id}/${currentFolderId}/${fileName}` : `${user.id}/${fileName}`;
-    const { error } = await db.from('shared_files').insert({
-        owner_id: user.id,
-        shared_with_email: targetEmail.trim().toLowerCase(),
-        file_name: fileName,
-        file_path: filePath,
-        folder_id: currentFolderId
-    });
-    notifications.hideLoading();
-    if (error) notifications.add(`Failed to share: ${error.message}`, 'error');
-    else notifications.add(`Successfully shared ${fileName} with ${targetEmail}`, 'success');
 }
 
 async function renameFile(oldName) {
