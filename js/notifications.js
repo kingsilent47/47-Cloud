@@ -1,8 +1,12 @@
+import { db } from './config.js';
+
 export const notifications = {
     overlay: null,
     dropdown: null,
     list: null,
     badge: null,
+    userId: null,
+    loaded: false,
 
     init: () => {
         notifications.overlay = document.getElementById('loading-overlay');
@@ -26,15 +30,78 @@ export const notifications = {
 
         const clearBtn = document.getElementById('clear-notifications');
         if (clearBtn) {
-            clearBtn.addEventListener('click', () => {
-                if (notifications.list) {
-                    notifications.list.innerHTML = '<div class="notification-empty">No new notifications</div>';
-                }
-                if (notifications.badge) {
-                    notifications.badge.classList.add('hidden');
-                    notifications.badge.textContent = '0';
-                }
-            });
+            clearBtn.addEventListener('click', () => notifications.clear());
+        }
+    },
+
+    bindUser: (userId) => {
+        if (!userId || (notifications.userId === userId && notifications.loaded)) return;
+        notifications.userId = userId;
+        notifications.load();
+    },
+
+    async load() {
+        if (!notifications.userId || !notifications.list) return;
+        const { data } = await db.from('notifications')
+            .select('*')
+            .eq('user_id', notifications.userId)
+            .order('created_at', { ascending: false })
+            .limit(50);
+        notifications.loaded = true;
+        notifications.list.innerHTML = '';
+        if (!data || !data.length) {
+            notifications.list.innerHTML = '<div class="notification-empty">No new notifications</div>';
+            notifications.updateBadge(0);
+            return;
+        }
+        data.slice().reverse().forEach(row => notifications.renderItem(row.message, row.type, row.created_at, false));
+        notifications.updateBadge(data.length);
+    },
+
+    renderItem(message, type, createdAt, prepend = true) {
+        if (!notifications.list) return;
+        const emptyMsg = notifications.list.querySelector('.notification-empty');
+        if (emptyMsg) emptyMsg.remove();
+        const item = document.createElement('div');
+        item.className = `notification-item ${type || 'info'}`;
+        const text = document.createElement('p');
+        text.textContent = message;
+        const time = document.createElement('span');
+        time.className = 'notification-time';
+        time.textContent = new Date(createdAt).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+        item.appendChild(text);
+        item.appendChild(time);
+        if (prepend) notifications.list.prepend(item);
+        else notifications.list.appendChild(item);
+    },
+
+    updateBadge(count) {
+        if (!notifications.badge) return;
+        if (count > 0) {
+            notifications.badge.textContent = count;
+            notifications.badge.classList.remove('hidden');
+        } else {
+            notifications.badge.classList.add('hidden');
+            notifications.badge.textContent = '0';
+        }
+    },
+
+    async add(message, type = 'info') {
+        notifications.renderItem(message, type, new Date().toISOString(), true);
+        const count = notifications.list ? notifications.list.querySelectorAll('.notification-item').length : 0;
+        notifications.updateBadge(count);
+        if (notifications.userId) {
+            await db.from('notifications').insert({ user_id: notifications.userId, message, type });
+        }
+    },
+
+    async clear() {
+        if (notifications.list) {
+            notifications.list.innerHTML = '<div class="notification-empty">No new notifications</div>';
+            notifications.updateBadge(0);
+        }
+        if (notifications.userId) {
+            await db.from('notifications').delete().eq('user_id', notifications.userId);
         }
     },
 
@@ -47,31 +114,5 @@ export const notifications = {
 
     hideLoading: () => {
         if (notifications.overlay) notifications.overlay.classList.add('hidden');
-    },
-
-    add: (message, type = 'info') => {
-        if (!notifications.list) return;
-
-        const emptyMsg = notifications.list.querySelector('.notification-empty');
-        if (emptyMsg) emptyMsg.remove();
-
-        const item = document.createElement('div');
-        item.className = `notification-item ${type}`;
-
-        const text = document.createElement('p');
-        text.textContent = message;
-
-        const time = document.createElement('span');
-        time.className = 'notification-time';
-        time.textContent = new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
-
-        item.appendChild(text);
-        item.appendChild(time);
-        notifications.list.prepend(item);
-
-        if (notifications.badge) {
-            notifications.badge.textContent = notifications.list.children.length;
-            notifications.badge.classList.remove('hidden');
-        }
     }
 };
