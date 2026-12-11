@@ -1,77 +1,87 @@
 import { db } from './config.js';
 import { ui } from './ui.js';
 
-let isSignUp = false;
-const authForm = document.getElementById('auth-form');
-const signupToggleBtn = document.getElementById('signup-btn');
-
 export async function checkSession() {
     const { data: { session } } = await db.auth.getSession();
     if (session) {
         ui.showDashboardView();
         return true;
-    } else {
-        ui.showAuthView();
-        return false;
     }
+    ui.showAuthView();
+    return false;
 }
 
 export function initAuthEvents(loadFilesCallback) {
-    authForm.addEventListener('submit', async (e) => {
+    const signinForm = document.getElementById('signin-form');
+    const registerForm = document.getElementById('register-form');
+
+    signinForm.addEventListener('submit', async (e) => {
         e.preventDefault();
-        const email = document.getElementById('email').value;
-        const password = document.getElementById('password').value;
+        const email = document.getElementById('signin-email').value;
+        const password = document.getElementById('signin-password').value;
 
-        ui.showAuthMessage('Processing...');
-
-        if (isSignUp) {
-            const { error } = await db.auth.signUp({ email, password });
-            if (error) ui.showAuthMessage(error.message, true);
-            else {
-                ui.showAuthMessage('Account created. Please sign in.');
-                isSignUp = false;
-                signupToggleBtn.textContent = 'Create Account';
-            }
+        ui.showSigninMessage('Signing in...');
+        const { error } = await db.auth.signInWithPassword({ email, password });
+        if (error) {
+            ui.showSigninMessage(error.message, true);
         } else {
-            const { error } = await db.auth.signInWithPassword({ email, password });
-            if (error) ui.showAuthMessage(error.message, true);
-            else {
-                ui.showAuthMessage('');
-                ui.showDashboardView();
-                loadFilesCallback();
-            }
+            ui.showSigninMessage('');
+            ui.showDashboardView();
+            loadFilesCallback();
         }
     });
 
-    const googleBtn = document.getElementById('google-signin-btn');
-    if (googleBtn) {
-        googleBtn.addEventListener('click', async () => {
-            ui.showAuthMessage('');
-            try {
-                const { error } = await db.auth.signInWithOAuth({
-                    provider: 'google',
-                    options: { redirectTo: window.location.origin }
-                });
-                if (error) {
-                    console.error('Supabase OAuth error:', error);
-                    ui.showAuthMessage(error.message, true);
-                }
-            } catch (err) {
-                console.error('Unexpected OAuth error:', err);
-                ui.showAuthMessage('An unexpected error occurred.', true);
-            }
-        });
-    }
+    registerForm.addEventListener('submit', async (e) => {
+        e.preventDefault();
+        const email = document.getElementById('register-email').value;
+        const password = document.getElementById('register-password').value;
+        const confirm = document.getElementById('register-confirm').value;
 
-    signupToggleBtn.addEventListener('click', () => {
-        isSignUp = !isSignUp;
-        signupToggleBtn.textContent = isSignUp ? 'Cancel Sign Up' : 'Create Account';
-        ui.showAuthMessage('');
+        if (password !== confirm) {
+            ui.showRegisterMessage('Passwords do not match.', true);
+            return;
+        }
+
+        ui.showRegisterMessage('Creating account...');
+        const { data, error } = await db.auth.signUp({ email, password });
+        if (error) {
+            ui.showRegisterMessage(error.message, true);
+        } else if (data.session) {
+            ui.showRegisterMessage('');
+            ui.showDashboardView();
+            loadFilesCallback();
+        } else {
+            ui.showRegisterMessage('Account created. Check your email to confirm, then sign in.');
+            registerForm.reset();
+        }
     });
+
+    document.getElementById('goto-register').addEventListener('click', () => {
+        ui.showSigninMessage('');
+        ui.showRegisterView();
+    });
+
+    document.getElementById('goto-signin').addEventListener('click', () => {
+        ui.showRegisterMessage('');
+        ui.showAuthView();
+    });
+
+    const startGoogle = async () => {
+        const { error } = await db.auth.signInWithOAuth({
+            provider: 'google',
+            options: { redirectTo: window.location.origin }
+        });
+        if (error) {
+            ui.showSigninMessage(error.message, true);
+            ui.showRegisterMessage(error.message, true);
+        }
+    };
+    document.getElementById('google-signin-btn').addEventListener('click', startGoogle);
+    document.getElementById('google-register-btn').addEventListener('click', startGoogle);
 
     ui.logoutBtn.addEventListener('click', async () => {
         await db.auth.signOut();
         ui.showAuthView();
-        ui.showAuthMessage('');
+        ui.showSigninMessage('');
     });
 }
