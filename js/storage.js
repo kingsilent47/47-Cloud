@@ -5,6 +5,7 @@ import { notifications } from './notifications.js';
 const MAX_BYTES = 5 * 1024 * 1024 * 1024;
 const QUOTA_BYTES = 1024 * 1024 * 1024;
 const TRASH_PREFIX = '__TRASH__';
+const THUMB_PREFIX = '_thumbs';
 
 const fileInput = document.getElementById('file-input');
 const uploadBtn = document.getElementById('upload-btn');
@@ -23,6 +24,14 @@ const filesCard = document.querySelector('.files-card');
 const filterTabs = document.getElementById('filter-tabs');
 const exportBtn = document.getElementById('export-data-btn');
 const deleteAccountBtn = document.getElementById('delete-account-btn');
+const viewToggleBtn = document.getElementById('view-toggle-btn');
+const viewIconGrid = document.getElementById('view-icon-grid');
+const viewIconTable = document.getElementById('view-icon-table');
+const tableViewContainer = document.getElementById('table-view-container');
+const gridViewContainer = document.getElementById('grid-view-container');
+const smartFilters = document.getElementById('smart-filters');
+const filterType = document.getElementById('filter-type');
+const filterSize = document.getElementById('filter-size');
 
 const previewModal = document.getElementById('preview-modal');
 const previewTitle = document.getElementById('preview-title');
@@ -40,6 +49,7 @@ let currentFolderId = null;
 let folderPathCache = [];
 let currentUserId = null;
 let favoritesCache = [];
+let currentViewMode = 'table'; // 'table' or 'grid'
 
 let allFilesCache = [];
 let allFoldersCache = [];
@@ -53,7 +63,6 @@ const escapeHtml = (value) => String(value)
     .replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
     .replace(/"/g, '&quot;').replace(/'/g, '&#39;');
 
-/* ---------- File Type Icons ---------- */
 function getFileIcon(name) {
     const ext = name.split('.').pop().toLowerCase();
     let cls = 'document', svg = '<path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"></path><polyline points="14 2 14 8 20 8"></polyline><line x1="16" y1="13" x2="8" y2="13"></line><line x1="16" y1="17" x2="8" y2="17"></line><polyline points="10 9 9 9 8 9"></polyline>';
@@ -84,6 +93,26 @@ function saveBlob(blob, fileName) {
     a.href = objectUrl; a.download = fileName;
     document.body.appendChild(a); a.click(); a.remove();
     setTimeout(() => URL.revokeObjectURL(objectUrl), 1000);
+}
+
+async function generateThumbnail(file) {
+    if (!file.type.startsWith('image/')) return null;
+    return new Promise((resolve) => {
+        const img = new Image();
+        img.onload = () => {
+            const canvas = document.createElement('canvas');
+            const size = 150;
+            canvas.width = size; canvas.height = size;
+            const ctx = canvas.getContext('2d');
+            const scale = Math.min(size / img.width, size / img.height);
+            const x = (size - img.width * scale) / 2;
+            const y = (size - img.height * scale) / 2;
+            ctx.drawImage(img, x, y, img.width * scale, img.height * scale);
+            resolve(canvas.toDataURL('image/jpeg', 0.7));
+        };
+        img.onerror = () => resolve(null);
+        img.src = URL.createObjectURL(file);
+    });
 }
 
 const favKey = () => `47cloud_favorites_${currentUserId}`;
@@ -128,28 +157,37 @@ async function uploadFiles(fileListObj) {
     let used = allUserFilesCache.reduce((s, f) => s + (f.size || 0), 0);
     let succeeded = 0;
     for (const file of files) {
-        if (file.size > MAX_BYTES) { notifications.add(`${file.name} is larger than 5 GB.`, 'error'); continue; }
-        if (used + file.size > QUOTA_BYTES) { notifications.add(`${file.name} exceeds your 1 GB quota.`, 'error'); continue; }
+        if (file.size > MAX_BYTES) { notifications.add(`${file.name} IS LARGER THAN 5 GB.`, 'error'); continue; }
+        if (used + file.size > QUOTA_BYTES) { notifications.add(`${file.name} EXCEEDS YOUR 1 GB QUOTA.`, 'error'); continue; }
         const row = createUploadRow(file.name);
         try {
             const { url } = await api('/.netlify/functions/r2-presign', { action: 'upload', fileName: file.name, userId: user.id, folderId: currentFolderId, fileSize: file.size });
             await putWithProgress(url, file, (p) => setProgress(row, p));
+            
+            // Generate and upload thumbnail
+            const thumbData = await generateThumbnail(file);
+            if (thumbData) {
+                const thumbBlob = await (await fetch(thumbData)).blob();
+                const thumbKey = `${user.id}/${THUMB_PREFIX}/${file.name}.jpg`;
+                const thumbRes = await fetch(url.replace(file.name, `${THUMB_PREFIX}/${file.name}.jpg`), { method: 'PUT', body: thumbBlob, headers: { 'Content-Type': 'image/jpeg' } }).catch(() => null);
+            }
+
             markRow(row, true, '100%'); used += file.size; succeeded++;
-        } catch (err) { markRow(row, false, 'Failed'); notifications.add(`Failed: ${file.name} — ${err.message}`, 'error'); }
+        } catch (err) { markRow(row, false, 'FAILED'); notifications.add(`FAILED: ${file.name} - ${err.message}`, 'error'); }
     }
-    if (succeeded > 0) { notifications.add(`${succeeded} file(s) uploaded.`, 'success'); loadDirectory(); }
+    if (succeeded > 0) { notifications.add(`${succeeded} FILE(S) UPLOADED.`, 'success'); loadDirectory(); }
 }
 
 /* ---------- Preview Modal ---------- */
 async function openPreview(fileName) {
     previewTitle.textContent = fileName;
-    previewBody.innerHTML = '<div class="loading-text">Loading preview...</div>';
+    previewBody.innerHTML = '<div class="loading-text">LOADING PREVIEW...</div>';
     previewModal.classList.remove('hidden');
     try {
         const { data: { user } } = await db.auth.getUser();
         const { url } = await api('/.netlify/functions/r2-presign', { action: 'preview', fileName, userId: user.id, folderId: currentFolderId });
         const res = await fetch(url);
-        if (!res.ok) throw new Error('Failed to fetch');
+        if (!res.ok) throw new Error('FAILED TO FETCH');
         const blob = await res.blob();
         const blobUrl = URL.createObjectURL(blob);
         const ext = fileName.split('.').pop().toLowerCase();
@@ -160,18 +198,18 @@ async function openPreview(fileName) {
         else if (['txt', 'md', 'json', 'js', 'html', 'css', 'csv', 'log'].includes(ext)) {
             const pre = document.createElement('pre'); pre.textContent = await blob.text(); previewBody.appendChild(pre);
         } else {
-            previewBody.innerHTML = `<p>Preview not available. <a href="${blobUrl}" download="${escapeHtml(fileName)}">Download instead</a>.</p>`;
+            previewBody.innerHTML = `<p>PREVIEW NOT AVAILABLE. <a href="${blobUrl}" download="${escapeHtml(fileName)}">DOWNLOAD INSTEAD</a>.</p>`;
         }
-    } catch (err) { previewBody.innerHTML = `<p>Failed to load preview: ${err.message}</p>`; }
+    } catch (err) { previewBody.innerHTML = `<p>FAILED TO LOAD PREVIEW: ${err.message}</p>`; }
 }
 if (previewClose) previewClose.addEventListener('click', () => { previewModal.classList.add('hidden'); previewBody.innerHTML = ''; });
 document.querySelector('.preview-backdrop')?.addEventListener('click', () => { previewModal.classList.add('hidden'); previewBody.innerHTML = ''; });
 
 /* ---------- Multi-Select ---------- */
 function updateBulkBar() {
-    if (selectedFiles.size > 0) { bulkActionsBar.classList.remove('hidden'); selectedCountEl.textContent = `${selectedFiles.size} selected`; }
+    if (selectedFiles.size > 0) { bulkActionsBar.classList.remove('hidden'); selectedCountEl.textContent = `${selectedFiles.size} SELECTED`; }
     else bulkActionsBar.classList.add('hidden');
-    const rows = ui.fileList.querySelectorAll('tr[data-type]');
+    const rows = currentViewMode === 'table' ? ui.fileList.querySelectorAll('tr[data-type]') : gridViewContainer.querySelectorAll('.grid-item[data-type]');
     selectAllCheckbox.checked = rows.length > 0 && selectedFiles.size === rows.length;
     selectAllCheckbox.indeterminate = selectedFiles.size > 0 && selectedFiles.size < rows.length;
 }
@@ -182,11 +220,11 @@ function toggleSelection(type, id, name, checkbox) {
     if (checkbox) checkbox.checked = selectedFiles.has(key);
     updateBulkBar();
 }
-function clearSelection() { selectedFiles.clear(); updateBulkBar(); ui.fileList.querySelectorAll('.row-checkbox').forEach(cb => cb.checked = false); }
+function clearSelection() { selectedFiles.clear(); updateBulkBar(); ui.fileList.querySelectorAll('.row-checkbox').forEach(cb => cb.checked = false); gridViewContainer.querySelectorAll('.grid-checkbox').forEach(cb => cb.checked = false); }
 document.getElementById('bulk-clear-btn')?.addEventListener('click', clearSelection);
 document.getElementById('bulk-delete-btn')?.addEventListener('click', async () => {
-    if (!confirm(`Move ${selectedFiles.size} items to Trash?`)) return;
-    notifications.showLoading('Moving to trash...');
+    if (!confirm(`MOVE ${selectedFiles.size} ITEMS TO TRASH?`)) return;
+    notifications.showLoading('MOVING TO TRASH...');
     for (const item of selectedFiles.values()) {
         if (item.type === 'folder') await trashFolder(item.id, item.name);
         else await trashFile(item.name);
@@ -194,14 +232,14 @@ document.getElementById('bulk-delete-btn')?.addEventListener('click', async () =
     notifications.hideLoading(); clearSelection(); loadDirectory();
 });
 document.getElementById('bulk-move-btn')?.addEventListener('click', async () => {
-    const destName = prompt("Move to which folder? Enter exact folder name (leave empty for Root):");
+    const destName = prompt("MOVE TO WHICH FOLDER? ENTER EXACT FOLDER NAME (LEAVE EMPTY FOR ROOT):");
     let destId = "root";
     if (destName && destName.trim()) {
         const { data } = await db.from('folders').select('id').eq('user_id', currentUserId).eq('name', destName.trim()).is('deleted_at', null).single();
-        if (!data) { notifications.add('Folder not found.', 'error'); return; }
+        if (!data) { notifications.add('FOLDER NOT FOUND.', 'error'); return; }
         destId = data.id;
     }
-    notifications.showLoading('Moving items...');
+    notifications.showLoading('MOVING ITEMS...');
     const { data: { user } } = await db.auth.getUser();
     for (const item of selectedFiles.values()) {
         if (item.type === 'file') {
@@ -214,9 +252,13 @@ document.getElementById('bulk-move-btn')?.addEventListener('click', async () => 
     notifications.hideLoading(); clearSelection(); loadDirectory();
 });
 selectAllCheckbox?.addEventListener('change', (e) => {
-    ui.fileList.querySelectorAll('tr[data-type]').forEach(row => {
-        const cb = row.querySelector('.row-checkbox');
-        toggleSelection(row.dataset.type, row.dataset.id, row.dataset.name, cb);
+    const rows = currentViewMode === 'table' ? ui.fileList.querySelectorAll('tr[data-type]') : gridViewContainer.querySelectorAll('.grid-item[data-type]');
+    rows.forEach(row => {
+        const cb = row.querySelector('.row-checkbox') || row.querySelector('.grid-checkbox');
+        const type = row.dataset.type;
+        const id = row.dataset.id;
+        const name = row.dataset.name;
+        toggleSelection(type, id, name, cb);
         cb.checked = e.target.checked;
     });
     updateBulkBar();
@@ -224,7 +266,7 @@ selectAllCheckbox?.addEventListener('change', (e) => {
 
 /* ---------- Export & Account Deletion ---------- */
 async function exportAllData() {
-    notifications.showLoading('Preparing export list...');
+    notifications.showLoading('PREPARING EXPORT LIST...');
     try {
         const { data: { user } } = await db.auth.getUser();
         const { data: folders } = await db.from('folders').select('id').eq('user_id', user.id).is('deleted_at', null);
@@ -236,9 +278,9 @@ async function exportAllData() {
             (contents || []).forEach(c => files.push({ name: c.name, folderId: t.folderId }));
         }
         notifications.hideLoading();
-        if (!files.length) { notifications.add('Nothing to export.', 'info'); return; }
-        if (files.length > 25 && !confirm(`Export ${files.length} files one by one? Your browser will download each.`)) return;
-        notifications.showLoading(`Exporting ${files.length} files...`);
+        if (!files.length) { notifications.add('NOTHING TO EXPORT.', 'info'); return; }
+        if (files.length > 25 && !confirm(`EXPORT ${files.length} FILES ONE BY ONE?`)) return;
+        notifications.showLoading(`EXPORTING ${files.length} FILES...`);
         for (const f of files) {
             const { url } = await api('/.netlify/functions/r2-presign', { action: 'download', fileName: f.name, userId: user.id, folderId: f.folderId });
             const res = await fetch(url);
@@ -246,22 +288,44 @@ async function exportAllData() {
             saveBlob(await res.blob(), f.name);
             await new Promise(r => setTimeout(r, 400));
         }
-        notifications.hideLoading(); notifications.add('Export complete.', 'success');
-    } catch (err) { notifications.hideLoading(); notifications.add(`Export failed: ${err.message}`, 'error'); }
+        notifications.hideLoading(); notifications.add('EXPORT COMPLETE.', 'success');
+    } catch (err) { notifications.hideLoading(); notifications.add(`EXPORT FAILED: ${err.message}`, 'error'); }
 }
 
 async function deleteAccount() {
-    if (!confirm('Permanently delete your account and ALL data?')) return;
-    const typed = prompt('Type DELETE to confirm:');
-    if (typed !== 'DELETE') { notifications.add('Account deletion cancelled.', 'info'); return; }
-    notifications.showLoading('Deleting account...');
+    if (!confirm('PERMANENTLY DELETE YOUR ACCOUNT AND ALL DATA?')) return;
+    const typed = prompt('TYPE DELETE TO CONFIRM:');
+    if (typed !== 'DELETE') { notifications.add('ACCOUNT DELETION CANCELLED.', 'info'); return; }
+    notifications.showLoading('DELETING ACCOUNT...');
     try {
         const { data: { user } } = await db.auth.getUser();
         await api('/.netlify/functions/r2-presign', { action: 'delete-account', userId: user.id });
         await db.auth.signOut();
         window.location.reload();
-    } catch (err) { notifications.hideLoading(); notifications.add(`Deletion failed: ${err.message}`, 'error'); }
+    } catch (err) { notifications.hideLoading(); notifications.add(`DELETION FAILED: ${err.message}`, 'error'); }
 }
+
+/* ---------- View Toggle & Smart Filters ---------- */
+if (viewToggleBtn) {
+    viewToggleBtn.addEventListener('click', () => {
+        currentViewMode = currentViewMode === 'table' ? 'grid' : 'table';
+        if (currentViewMode === 'grid') {
+            tableViewContainer.classList.add('hidden');
+            gridViewContainer.classList.remove('hidden');
+            viewIconGrid.classList.add('hidden');
+            viewIconTable.classList.remove('hidden');
+        } else {
+            tableViewContainer.classList.remove('hidden');
+            gridViewContainer.classList.add('hidden');
+            viewIconGrid.classList.remove('hidden');
+            viewIconTable.classList.add('hidden');
+        }
+        renderFilteredFiles();
+    });
+}
+
+if (filterType) filterType.addEventListener('change', () => renderFilteredFiles());
+if (filterSize) filterSize.addEventListener('change', () => renderFilteredFiles());
 
 /* ---------- Events ---------- */
 export function initStorageEvents() {
@@ -281,415 +345,12 @@ export function initStorageEvents() {
         filesCard.addEventListener('drop', async (e) => { e.preventDefault(); filesCard.classList.remove('dragover'); await uploadFiles(e.dataTransfer.files); });
     }
 
-    if (searchInput) searchInput.addEventListener('input', () => renderFilteredFiles());
+    if (searchInput) searchInput.addEventListener('input', () => {
+        if (searchInput.value.trim()) smartFilters.classList.remove('hidden');
+        else smartFilters.classList.add('hidden');
+        renderFilteredFiles();
+    });
     if (sortSelect) sortSelect.addEventListener('change', (e) => { currentSort = e.target.value; renderFilteredFiles(); });
     document.querySelectorAll('.filter-btn').forEach(btn => btn.addEventListener('click', () => {
         document.querySelectorAll('.filter-btn').forEach(b => b.classList.remove('active'));
-        btn.classList.add('active'); currentFilter = btn.dataset.filter; renderFilteredFiles();
-    }));
-
-    document.querySelectorAll('.nav-item').forEach(item => item.addEventListener('click', async (e) => {
-        e.preventDefault();
-        const view = item.dataset.view;
-        if (!view) return;
-        document.querySelectorAll('.nav-item').forEach(nav => nav.classList.remove('active'));
-        item.classList.add('active');
-        currentView = view; currentFolderId = null; folderPathCache = []; clearSelection();
-        renderBreadcrumbs();
-        filterTabs.classList.toggle('hidden', view === 'trash' || view === 'shared' || view === 'shared-out');
-        if (view === 'shared') { currentViewTitle.textContent = 'Shared with Me'; await loadSharedFiles(); }
-        else if (view === 'shared-out') { currentViewTitle.textContent = 'Shared by Me'; await loadSharedByMe(); }
-        else if (view === 'trash') { currentViewTitle.textContent = 'Trash'; await loadTrash(); }
-        else { currentViewTitle.textContent = view === 'favorites' ? 'Favorites' : 'All Files'; await loadDirectory(); }
-    }));
-
-    ui.fileList.addEventListener('contextmenu', (e) => {
-        if (['shared', 'shared-out', 'trash'].includes(currentView)) return;
-        const row = e.target.closest('tr');
-        if (!row || !row.dataset.type) return;
-        e.preventDefault();
-        selectedFile = { name: row.dataset.name, type: row.dataset.type, id: row.dataset.id };
-        window.setLastSelectedFile(selectedFile);
-        const isFolder = selectedFile.type === 'folder';
-        contextMenu.querySelector('[data-action="open"]').style.display = isFolder ? 'block' : 'none';
-        contextMenu.querySelector('[data-action="preview"]').style.display = isFolder ? 'none' : 'block';
-        contextMenu.querySelector('[data-action="download"]').style.display = isFolder ? 'none' : 'block';
-        contextMenu.querySelector('[data-action="share"]').style.display = isFolder ? 'none' : 'block';
-        contextMenu.querySelector('[data-action="favorite"]').style.display = isFolder ? 'none' : 'block';
-        contextMenu.querySelector('[data-action="favorite"]').textContent = favoritesCache.includes(selectedFile.name) ? 'Remove from Favorites' : 'Add to Favorites';
-        contextMenu.classList.remove('hidden');
-        const rect = contextMenu.getBoundingClientRect();
-        contextMenu.style.left = `${Math.max(8, Math.min(e.clientX, window.innerWidth - rect.width - 8))}px`;
-        contextMenu.style.top = `${Math.max(8, Math.min(e.clientY, window.innerHeight - rect.height - 8))}px`;
-    });
-    document.addEventListener('click', (e) => { if (!contextMenu.contains(e.target)) contextMenu.classList.add('hidden'); });
-
-    contextMenu.addEventListener('click', async (e) => {
-        const btn = e.target.closest('button');
-        if (!btn || !selectedFile) return;
-        const action = btn.dataset.action;
-        contextMenu.classList.add('hidden');
-        if (action === 'open') navigateToFolder(selectedFile.id, selectedFile.name);
-        else if (action === 'preview') openPreview(selectedFile.name);
-        else if (action === 'download') await downloadFile(selectedFile.name);
-        else if (action === 'favorite') toggleFavorite(selectedFile.name);
-        else if (action === 'share') await shareFile(selectedFile.name);
-        else if (action === 'rename') selectedFile.type === 'folder' ? await renameFolder(selectedFile.id, selectedFile.name) : await renameFile(selectedFile.name);
-        else if (action === 'delete') selectedFile.type === 'folder' ? await trashFolder(selectedFile.id, selectedFile.name) : await trashFile(selectedFile.name);
-    });
-
-    ui.fileList.addEventListener('dblclick', (e) => {
-        const row = e.target.closest('tr');
-        if (!row) return;
-        if (row.dataset.type === 'folder') navigateToFolder(row.dataset.id, row.dataset.name);
-        else if (row.dataset.type === 'file' && currentView !== 'trash') openPreview(row.dataset.name);
-    });
-
-    ui.fileList.addEventListener('click', async (e) => {
-        const btn = e.target.closest('button');
-        const checkbox = e.target.closest('.row-checkbox');
-        const row = e.target.closest('tr');
-        if (checkbox && row) { toggleSelection(row.dataset.type, row.dataset.id, row.dataset.name, checkbox); return; }
-        if (!btn) return;
-        const action = btn.dataset.action;
-        if (action === 'download-shared') await downloadShared(btn.dataset.name, btn.dataset.owner, btn.dataset.folder || null);
-        else if (action === 'revoke-share') await revokeShare(btn.dataset.id, btn.dataset.name, btn.dataset.email);
-        else if (action === 'restore') await restoreFile(btn.dataset.name);
-        else if (action === 'delete-forever') await deleteForever(btn.dataset.name);
-        else if (action === 'restore-folder') await restoreFolder(btn.dataset.id);
-        else if (action === 'delete-folder-forever') await deleteFolderForever(btn.dataset.id);
-        else if (action === 'favorite') toggleFavorite(btn.dataset.name);
-        else if (action === 'download') await downloadFile(btn.dataset.name);
-        else if (action === 'delete') row.dataset.type === 'folder' ? await trashFolder(row.dataset.id, btn.dataset.name) : await trashFile(btn.dataset.name);
-    });
-
-    // Keyboard shortcut wiring
-    window.addEventListener('47cloud-rename', (e) => { if (e.detail) renameFile(e.detail); });
-    window.addEventListener('47cloud-delete', (e) => {
-        const item = e.detail;
-        if (item) {
-            if (item.type === 'folder') trashFolder(item.id, item.name);
-            else trashFile(item.name);
-        }
-    });
-}
-
-/* ---------- Data Loading ---------- */
-export async function loadDirectory() {
-    const { data: { user } } = await db.auth.getUser();
-    if (!user) return;
-    currentUserId = user.id;
-    notifications.bindUser(user.id);
-    loadFavorites();
-    notifications.showLoading('Loading files...');
-    try {
-        let folderQuery = db.from('folders').select('*').eq('user_id', user.id).is('deleted_at', null);
-        folderQuery = currentFolderId === null ? folderQuery.is('parent_id', null) : folderQuery.eq('parent_id', currentFolderId);
-        const { data: folders } = await folderQuery;
-        allFoldersCache = folders || [];
-        const prefix = currentFolderId ? `${user.id}/${currentFolderId}/` : `${user.id}/`;
-        const { contents } = await api('/.netlify/functions/r2-list', { prefix });
-        allFilesCache = contents || [];
-        notifications.hideLoading();
-        renderFilteredFiles();
-        await refreshUsage();
-    } catch (error) { notifications.hideLoading(); notifications.add(`Failed to load: ${error.message}`, 'error'); }
-}
-
-async function refreshUsage() {
-    try {
-        const { objects, quota } = await api('/.netlify/functions/r2-presign', { action: 'usage', userId: currentUserId });
-        allUserFilesCache = objects || [];
-        updateStorageOverview(allUserFilesCache, quota || QUOTA_BYTES);
-    } catch { updateStorageOverview(allFilesCache, QUOTA_BYTES); }
-}
-
-async function loadTrash() {
-    const { data: { user } } = await db.auth.getUser();
-    currentUserId = user.id;
-    notifications.showLoading('Loading trash...');
-    try {
-        const { contents } = await api('/.netlify/functions/r2-list', { prefix: `${user.id}/${TRASH_PREFIX}/` });
-        allFilesCache = contents || [];
-        const { data: folders } = await db.from('folders').select('*').eq('user_id', user.id).not('deleted_at', 'is', null);
-        allFoldersCache = folders || [];
-        notifications.hideLoading();
-        renderTrash();
-    } catch (err) { notifications.hideLoading(); notifications.add(`Failed to load trash: ${err.message}`, 'error'); }
-}
-
-/* ---------- Rendering ---------- */
-function renderFilteredFiles() {
-    let filesToShow = [...allFilesCache];
-    let foldersToShow = [...allFoldersCache];
-    const searchTerm = searchInput ? searchInput.value.toLowerCase() : '';
-    if (searchTerm) { filesToShow = allUserFilesCache.filter(f => f.name.toLowerCase().includes(searchTerm)); foldersToShow = []; }
-    if (currentView === 'favorites') { filesToShow = filesToShow.filter(file => favoritesCache.includes(file.name)); foldersToShow = []; }
-    if (currentFilter !== 'all' && !searchTerm) {
-        filesToShow = filesToShow.filter(file => {
-            const ext = file.name.split('.').pop().toLowerCase();
-            if (currentFilter === 'documents') return ['pdf', 'doc', 'docx', 'txt', 'xls', 'xlsx', 'zip', 'ppt', 'pptx'].includes(ext);
-            if (currentFilter === 'images') return ['jpg', 'jpeg', 'png', 'gif', 'svg', 'webp'].includes(ext);
-            if (currentFilter === 'videos') return ['mp4', 'mov', 'avi', 'mkv', 'webm'].includes(ext);
-            return !['pdf', 'doc', 'docx', 'txt', 'xls', 'xlsx', 'zip', 'ppt', 'pptx', 'jpg', 'jpeg', 'png', 'gif', 'svg', 'webp', 'mp4', 'mov', 'avi', 'mkv', 'webm'].includes(ext);
-        });
-    }
-    filesToShow = sortFiles(filesToShow);
-    foldersToShow.sort((a, b) => a.name.localeCompare(b.name));
-    if (!ui.fileList) return;
-    ui.fileList.innerHTML = '';
-    if (!foldersToShow.length && !filesToShow.length) {
-        ui.fileList.innerHTML = `<tr><td colspan="5"><div class="empty-state">
-            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2z"></path></svg>
-            <h3>No files here</h3><p>Upload a file or create a folder to get started.</p>
-        </div></td></tr>`;
-        document.getElementById('file-count').textContent = '0 items'; return;
-    }
-    foldersToShow.forEach(folder => {
-        const row = document.createElement('tr');
-        row.className = 'folder-row'; row.dataset.type = 'folder'; row.dataset.id = folder.id; row.dataset.name = folder.name;
-        const isChecked = selectedFiles.has(`folder-${folder.id}`);
-        row.innerHTML = `
-            <td><input type="checkbox" class="row-checkbox" ${isChecked ? 'checked' : ''}></td>
-            <td class="name-cell"><svg class="file-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2z"></path></svg><span>${escapeHtml(folder.name)}</span></td>
-            <td class="muted-cell">-</td>
-            <td class="muted-cell relative-time" title="${new Date(folder.created_at).toLocaleString()}">${window.relativeTime(folder.created_at)}</td>
-            <td><button class="action-link danger" data-action="delete" data-name="${escapeHtml(folder.name)}">Delete</button></td>`;
-        ui.fileList.appendChild(row);
-    });
-    filesToShow.forEach(file => {
-        const row = document.createElement('tr');
-        row.dataset.type = 'file'; row.dataset.name = file.name;
-        const isFav = favoritesCache.includes(file.name);
-        const isChecked = selectedFiles.has(`file-${file.name}`);
-        const sizeKB = file.size ? (file.size / 1024).toFixed(1) : '0.0';
-        const absDate = file.lastModified ? new Date(file.lastModified).toLocaleString() : 'Unknown';
-        row.innerHTML = `
-            <td><input type="checkbox" class="row-checkbox" ${isChecked ? 'checked' : ''}></td>
-            <td class="name-cell">${getFileIcon(file.name)}<button class="fav-btn ${isFav ? 'active' : ''}" data-action="favorite" data-name="${escapeHtml(file.name)}">${isFav ? '★' : '☆'}</button><span>${escapeHtml(file.name)}</span></td>
-            <td>${sizeKB} KB</td>
-            <td class="muted-cell relative-time" title="${absDate}">${file.lastModified ? window.relativeTime(file.lastModified) : 'Unknown'}</td>
-            <td><button class="action-link" data-action="download" data-name="${escapeHtml(file.name)}">Download</button><button class="action-link danger" data-action="delete" data-name="${escapeHtml(file.name)}">Delete</button></td>`;
-        ui.fileList.appendChild(row);
-    });
-    document.getElementById('file-count').textContent = `${foldersToShow.length + filesToShow.length} items`;
-}
-
-function renderTrash() {
-    if (!ui.fileList) return;
-    ui.fileList.innerHTML = '';
-    if (!allFoldersCache.length && !allFilesCache.length) {
-        ui.fileList.innerHTML = `<tr><td colspan="5"><div class="empty-state">
-            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5"><polyline points="3 6 5 6 21 6"></polyline><path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6m3 0V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"></path></svg>
-            <h3>Trash is empty</h3><p>Deleted files will appear here.</p>
-        </div></td></tr>`;
-        document.getElementById('file-count').textContent = '0 items'; return;
-    }
-    allFoldersCache.forEach(folder => {
-        const row = document.createElement('tr'); row.dataset.type = 'folder'; row.dataset.id = folder.id; row.dataset.name = folder.name;
-        row.innerHTML = `
-            <td></td><td class="name-cell"><span>${escapeHtml(folder.name)}</span></td><td class="muted-cell">Folder</td>
-            <td class="muted-cell relative-time" title="${new Date(folder.deleted_at).toLocaleString()}">${window.relativeTime(folder.deleted_at)}</td>
-            <td><button class="action-link" data-action="restore-folder" data-id="${folder.id}">Restore</button><button class="action-link danger" data-action="delete-folder-forever" data-id="${folder.id}" data-name="${escapeHtml(folder.name)}">Delete Forever</button></td>`;
-        ui.fileList.appendChild(row);
-    });
-    allFilesCache.forEach(file => {
-        const row = document.createElement('tr'); row.dataset.type = 'file'; row.dataset.name = file.name;
-        const sizeKB = file.size ? (file.size / 1024).toFixed(1) : '0.0';
-        const absDate = file.lastModified ? new Date(file.lastModified).toLocaleString() : 'Unknown';
-        row.innerHTML = `
-            <td></td><td class="name-cell">${getFileIcon(file.name)}<span>${escapeHtml(file.name)}</span></td><td>${sizeKB} KB</td>
-            <td class="muted-cell relative-time" title="${absDate}">${file.lastModified ? window.relativeTime(file.lastModified) : 'Unknown'}</td>
-            <td><button class="action-link" data-action="restore" data-name="${escapeHtml(file.name)}">Restore</button><button class="action-link danger" data-action="delete-forever" data-name="${escapeHtml(file.name)}">Delete Forever</button></td>`;
-        ui.fileList.appendChild(row);
-    });
-    document.getElementById('file-count').textContent = `${allFoldersCache.length + allFilesCache.length} items`;
-}
-
-function updateStorageOverview(files, quota = QUOTA_BYTES) {
-    let totalBytes = 0;
-    const types = { Images: 0, Documents: 0, Videos: 0, Others: 0 };
-    files.forEach(file => {
-        const size = file.size || 0; totalBytes += size;
-        const ext = file.name.split('.').pop().toLowerCase();
-        if (['jpg', 'jpeg', 'png', 'gif', 'svg', 'webp'].includes(ext)) types.Images += size;
-        else if (['pdf', 'doc', 'docx', 'txt', 'xls', 'xlsx', 'zip', 'ppt', 'pptx'].includes(ext)) types.Documents += size;
-        else if (['mp4', 'mov', 'avi', 'mkv', 'webm'].includes(ext)) types.Videos += size;
-        else types.Others += size;
-    });
-    document.getElementById('storage-used').textContent = `${(totalBytes / (1024 * 1024)).toFixed(1)} MB`;
-    const quotaEl = document.getElementById('storage-quota');
-    if (quotaEl) quotaEl.textContent = `of ${(quota / (1024 * 1024 * 1024)).toFixed(0)} GB`;
-    document.getElementById('storage-fill').style.width = `${Math.min((totalBytes / quota) * 100, 100)}%`;
-    const statsContainer = document.getElementById('overview-stats');
-    if (statsContainer) {
-        statsContainer.innerHTML = Object.entries(types).map(([label, bytes]) => `<div class="stat-item"><div class="stat-value">${(bytes / (1024 * 1024)).toFixed(1)} MB</div><div class="stat-label">${label}</div></div>`).join('');
-    }
-}
-
-/* ---------- Actions ---------- */
-function navigateToFolder(folderId, folderName) { currentFolderId = folderId; folderPathCache.push({ id: folderId, name: folderName }); renderBreadcrumbs(); loadDirectory(); }
-function navigateToBreadcrumb(index) { currentFolderId = index === -1 ? null : folderPathCache[index].id; folderPathCache = index === -1 ? [] : folderPathCache.slice(0, index + 1); renderBreadcrumbs(); loadDirectory(); }
-function renderBreadcrumbs() {
-    if (!breadcrumbsContainer) return; breadcrumbsContainer.innerHTML = '';
-    if (['shared', 'shared-out', 'trash'].includes(currentView)) { breadcrumbsContainer.classList.add('hidden'); return; }
-    breadcrumbsContainer.classList.remove('hidden');
-    const rootBtn = document.createElement('button'); rootBtn.className = `breadcrumb-item ${currentFolderId === null ? 'active' : ''}`; rootBtn.textContent = 'Root'; rootBtn.onclick = () => navigateToBreadcrumb(-1); breadcrumbsContainer.appendChild(rootBtn);
-    folderPathCache.forEach((folder, index) => {
-        const sep = document.createElement('span'); sep.className = 'breadcrumb-separator'; sep.textContent = '/'; breadcrumbsContainer.appendChild(sep);
-        const btn = document.createElement('button'); btn.className = `breadcrumb-item ${index === folderPathCache.length - 1 ? 'active' : ''}`; btn.textContent = folder.name; btn.onclick = () => navigateToBreadcrumb(index); breadcrumbsContainer.appendChild(btn);
-    });
-}
-function sortFiles(files) {
-    const sorted = [...files];
-    switch (currentSort) {
-        case 'name-asc': return sorted.sort((a, b) => a.name.localeCompare(b.name));
-        case 'name-desc': return sorted.sort((a, b) => b.name.localeCompare(a.name));
-        case 'size-desc': return sorted.sort((a, b) => (b.size || 0) - (a.size || 0));
-        case 'size-asc': return sorted.sort((a, b) => (a.size || 0) - (b.size || 0));
-        case 'date-asc': return sorted.sort((a, b) => new Date(a.lastModified) - new Date(b.lastModified));
-        default: return sorted.sort((a, b) => new Date(b.lastModified) - new Date(a.lastModified));
-    }
-}
-
-async function createFolder() {
-    const name = prompt('Enter folder name:'); if (!name || !name.trim()) return;
-    notifications.showLoading('Creating...'); const { data: { user } } = await db.auth.getUser();
-    const { error } = await db.from('folders').insert({ user_id: user.id, name: name.trim(), parent_id: currentFolderId });
-    notifications.hideLoading(); error ? notifications.add(`Failed: ${error.message}`, 'error') : (notifications.add(`Created "${name}".`, 'success'), loadDirectory());
-}
-async function renameFolder(folderId, oldName) {
-    const newName = prompt('New folder name:', oldName); if (!newName || newName === oldName) return;
-    notifications.showLoading('Renaming...'); const { data: { user } } = await db.auth.getUser();
-    const { error } = await db.from('folders').update({ name: newName }).eq('id', folderId).eq('user_id', user.id);
-    notifications.hideLoading();
-    if (!error) { await logAudit('rename_folder', `${oldName} -> ${newName}`); notifications.add(`Renamed to "${newName}".`, 'success'); loadDirectory(); }
-    else notifications.add(`Failed: ${error.message}`, 'error');
-}
-async function trashFolder(folderId, folderName) {
-    if (!confirm(`Move "${folderName}" to Trash?`)) return;
-    notifications.showLoading('Moving to trash...');
-    const { error } = await db.from('folders').update({ deleted_at: new Date().toISOString() }).eq('id', folderId).eq('user_id', currentUserId);
-    notifications.hideLoading();
-    if (!error) { await logAudit('delete_folder', folderName); notifications.add('Moved to trash.', 'success'); loadDirectory(); }
-    else notifications.add(`Failed: ${error.message}`, 'error');
-}
-async function restoreFolder(folderId) {
-    notifications.showLoading('Restoring...');
-    const { error } = await db.from('folders').update({ deleted_at: null, parent_id: null }).eq('id', folderId).eq('user_id', currentUserId);
-    notifications.hideLoading();
-    if (!error) { await logAudit('restore_folder', folderId); notifications.add('Restored.', 'success'); loadTrash(); }
-    else notifications.add(`Failed: ${error.message}`, 'error');
-}
-async function deleteFolderForever(folderId) {
-    if (!confirm('Delete this folder permanently? This cannot be undone.')) return;
-    notifications.showLoading('Deleting permanently...');
-    const { error } = await db.from('folders').delete().eq('id', folderId).eq('user_id', currentUserId);
-    notifications.hideLoading(); error ? notifications.add(`Failed: ${error.message}`, 'error') : (notifications.add('Deleted permanently.', 'success'), loadTrash());
-}
-
-async function trashFile(fileName) {
-    notifications.showLoading('Moving to trash...'); const { data: { user } } = await db.auth.getUser();
-    try {
-        await api('/.netlify/functions/r2-presign', { action: 'trash', fileName, userId: user.id, folderId: currentFolderId });
-        await logAudit('delete', fileName);
-        notifications.hideLoading(); notifications.add('Moved to trash.', 'success'); loadDirectory();
-    } catch (err) { notifications.hideLoading(); notifications.add(`Failed: ${err.message}`, 'error'); }
-}
-async function restoreFile(fileName) {
-    notifications.showLoading('Restoring...'); const { data: { user } } = await db.auth.getUser();
-    try {
-        await api('/.netlify/functions/r2-presign', { action: 'restore', fileName, userId: user.id, newFolderId: "root" });
-        await logAudit('restore', fileName);
-        notifications.hideLoading(); notifications.add('Restored.', 'success'); loadTrash();
-    } catch (err) { notifications.hideLoading(); notifications.add(`Failed: ${err.message}`, 'error'); }
-}
-async function deleteForever(fileName) {
-    if (!confirm(`Delete "${fileName}" permanently?`)) return;
-    notifications.showLoading('Deleting permanently...'); const { data: { user } } = await db.auth.getUser();
-    try { await api('/.netlify/functions/r2-presign', { action: 'delete', fileName, userId: user.id, folderId: TRASH_PREFIX }); notifications.hideLoading(); notifications.add('Deleted permanently.', 'success'); loadTrash(); }
-    catch (err) { notifications.hideLoading(); notifications.add(`Failed: ${err.message}`, 'error'); }
-}
-async function renameFile(oldName) {
-    const newName = prompt('New file name:', oldName); if (!newName || newName === oldName || newName.includes('/')) return;
-    notifications.showLoading('Renaming...'); const { data: { user } } = await db.auth.getUser();
-    try {
-        await api('/.netlify/functions/r2-presign', { action: 'rename', fileName: oldName, newName, userId: user.id, folderId: currentFolderId });
-        await logAudit('rename', `${oldName} -> ${newName}`);
-        if (favoritesCache.includes(oldName)) { favoritesCache = favoritesCache.map(f => f === oldName ? newName : f); saveFavorites(); }
-        notifications.hideLoading(); notifications.add(`Renamed to ${newName}`, 'success'); loadDirectory();
-    } catch (err) { notifications.hideLoading(); notifications.add(`Failed: ${err.message}`, 'error'); }
-}
-async function downloadFile(fileName) {
-    notifications.showLoading('Preparing download...'); const { data: { user } } = await db.auth.getUser();
-    try { const { url } = await api('/.netlify/functions/r2-presign', { action: 'download', fileName, userId: user.id, folderId: currentFolderId }); window.open(url, '_blank'); notifications.hideLoading(); notifications.add(`Downloaded ${fileName}`, 'success'); }
-    catch (err) { notifications.hideLoading(); notifications.add(`Failed: ${err.message}`, 'error'); }
-}
-
-/* ---------- Sharing ---------- */
-async function shareFile(fileName) {
-    const targetEmail = prompt(`Share "${fileName}" with (email):`); if (!targetEmail || !targetEmail.includes('@')) return;
-    const daysRaw = prompt('Expiry in days (empty for never):');
-    let expiresAt = null; if (daysRaw && !isNaN(parseInt(daysRaw)) && parseInt(daysRaw) > 0) expiresAt = new Date(Date.now() + parseInt(daysRaw) * 86400000).toISOString();
-    notifications.showLoading('Sharing...'); const { data: { user } } = await db.auth.getUser();
-    const filePath = currentFolderId ? `${user.id}/${currentFolderId}/${fileName}` : `${user.id}/${fileName}`;
-    const { error } = await db.from('shared_files').insert({ owner_id: user.id, shared_with_email: targetEmail.trim().toLowerCase(), file_name: fileName, file_path: filePath, folder_id: currentFolderId, expires_at: expiresAt });
-    notifications.hideLoading();
-    if (!error) { await logAudit('share', `${fileName} -> ${targetEmail}`); notifications.add(`Shared with ${targetEmail}`, 'success'); }
-    else notifications.add(`Failed: ${error.message}`, 'error');
-}
-async function loadSharedFiles() {
-    const { data: { user } } = await db.auth.getUser(); if (!user) return; currentUserId = user.id; notifications.bindUser(user.id);
-    notifications.showLoading('Loading...'); const { data, error } = await db.from('shared_files').select('*').eq('shared_with_email', user.email);
-    notifications.hideLoading(); sharedFilesCache = error || !data ? [] : data; renderSharedFiles();
-}
-function renderSharedFiles() {
-    if (!ui.fileList) return; ui.fileList.innerHTML = '';
-    if (!sharedFilesCache.length) { ui.fileList.innerHTML = `<tr><td colspan="4"><div class="empty-state">
-        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M17 21v-2a4 4 0 0 0-4-4H5a4 4 0 0 0-4 4v2"></path><circle cx="9" cy="7" r="4"></circle><path d="M23 21v-2a4 4 0 0 0-3-3.87"></path><path d="M16 3.13a4 4 0 0 1 0 7.75"></path></svg>
-        <h3>No files shared with you</h3><p>Files others share will appear here.</p>
-    </div></td></tr>`; document.getElementById('file-count').textContent = '0 files'; return; }
-    const now = Date.now();
-    sharedFilesCache.forEach(file => {
-        const expired = file.expires_at && new Date(file.expires_at).getTime() < now;
-        const row = document.createElement('tr');
-        row.innerHTML = `<td class="name-cell">${getFileIcon(file.file_name)}${escapeHtml(file.file_name)}</td><td>-</td><td class="muted-cell relative-time" title="${new Date(file.created_at).toLocaleString()}">${window.relativeTime(file.created_at)}</td>
-            <td>${expired ? '<span class="expired-badge">Expired</span>' : `<button class="action-link" data-action="download-shared" data-name="${escapeHtml(file.file_name)}" data-owner="${escapeHtml(file.owner_id)}" data-folder="${escapeHtml(file.folder_id || '')}">Download</button>`}</td>`;
-        ui.fileList.appendChild(row);
-    });
-    document.getElementById('file-count').textContent = `${sharedFilesCache.length} files`;
-}
-async function loadSharedByMe() {
-    const { data: { user } } = await db.auth.getUser(); if (!user) return; currentUserId = user.id; notifications.bindUser(user.id);
-    notifications.showLoading('Loading...'); const { data, error } = await db.from('shared_files').select('*').eq('owner_id', user.id);
-    notifications.hideLoading(); sharedByMeCache = error || !data ? [] : data; renderSharedByMe();
-}
-function renderSharedByMe() {
-    if (!ui.fileList) return; ui.fileList.innerHTML = '';
-    if (!sharedByMeCache.length) { ui.fileList.innerHTML = `<tr><td colspan="4"><div class="empty-state">
-        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M22 2L11 13"></path><path d="M22 2l-7 20-4-9-9-4 20-7z"></path></svg>
-        <h3>You haven't shared anything</h3><p>Right-click a file to share it.</p>
-    </div></td></tr>`; document.getElementById('file-count').textContent = '0 shares'; return; }
-    const now = Date.now();
-    sharedByMeCache.forEach(share => {
-        const expired = share.expires_at && new Date(share.expires_at).getTime() < now;
-        const expiryText = share.expires_at ? (expired ? 'Expired' : `Until ${new Date(share.expires_at).toLocaleDateString()}`) : 'No expiry';
-        const row = document.createElement('tr');
-        row.innerHTML = `<td class="name-cell">${escapeHtml(share.file_name)}</td><td class="muted-cell">${escapeHtml(share.shared_with_email)}</td><td class="muted-cell">${expiryText}</td>
-            <td><button class="action-link danger" data-action="revoke-share" data-id="${escapeHtml(share.id)}" data-name="${escapeHtml(share.file_name)}" data-email="${escapeHtml(share.shared_with_email)}">Revoke</button></td>`;
-        ui.fileList.appendChild(row);
-    });
-    document.getElementById('file-count').textContent = `${sharedByMeCache.length} shares`;
-}
-async function revokeShare(id, fileName, email) {
-    if (!confirm(`Revoke access for ${email}?`)) return;
-    notifications.showLoading('Revoking...'); const { error } = await db.from('shared_files').delete().eq('id', id).eq('owner_id', currentUserId);
-    notifications.hideLoading();
-    if (!error) { await logAudit('revoke_share', `${fileName} from ${email}`); notifications.add('Revoked.', 'success'); loadSharedByMe(); }
-    else notifications.add(`Failed: ${error.message}`, 'error');
-}
-async function downloadShared(fileName, ownerId, folderId) {
-    notifications.showLoading('Preparing...');
-    try { const { url } = await api('/.netlify/functions/r2-presign', { action: 'download', fileName, userId: ownerId, folderId: folderId || null }); window.open(url, '_blank'); notifications.hideLoading(); notifications.add(`Downloaded ${fileName}`, 'success'); }
-    catch (err) { notifications.hideLoading(); notifications.add(`Failed: ${err.message}`, 'error'); }
-}
+        btn.classList
