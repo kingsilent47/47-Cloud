@@ -53,6 +53,16 @@ const escapeHtml = (value) => String(value)
     .replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
     .replace(/"/g, '&quot;').replace(/'/g, '&#39;');
 
+/* ---------- File Type Icons ---------- */
+function getFileIcon(name) {
+    const ext = name.split('.').pop().toLowerCase();
+    let cls = 'document', svg = '<path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"></path><polyline points="14 2 14 8 20 8"></polyline><line x1="16" y1="13" x2="8" y2="13"></line><line x1="16" y1="17" x2="8" y2="17"></line><polyline points="10 9 9 9 8 9"></polyline>';
+    if (['jpg', 'jpeg', 'png', 'gif', 'svg', 'webp'].includes(ext)) { cls = 'image'; svg = '<rect x="3" y="3" width="18" height="18" rx="2" ry="2"></rect><circle cx="8.5" cy="8.5" r="1.5"></circle><polyline points="21 15 16 10 5 21"></polyline>'; }
+    else if (['mp4', 'mov', 'avi', 'mkv', 'webm'].includes(ext)) { cls = 'video'; svg = '<polygon points="23 7 16 12 23 17 23 7"></polygon><rect x="1" y="5" width="15" height="14" rx="2" ry="2"></rect>'; }
+    else if (['zip', 'rar', '7z', 'tar', 'gz'].includes(ext)) { cls = 'archive'; svg = '<path d="M21 16V8a2 2 0 0 0-1-1.73l-7-4a2 2 0 0 0-2 0l-7 4A2 2 0 0 0 3 8v8a2 2 0 0 0 1 1.73l7 4a2 2 0 0 0 2 0l7-4A2 2 0 0 0 21 16z"></path><polyline points="3.27 6.96 12 12.01 20.73 6.96"></polyline><line x1="12" y1="22.08" x2="12" y2="12"></line>'; }
+    return `<svg class="file-icon ${cls}" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">${svg}</svg>`;
+}
+
 async function api(path, body) {
     const { data: { session } } = await db.auth.getSession();
     const headers = { 'Content-Type': 'application/json' };
@@ -71,18 +81,13 @@ async function logAudit(action, target) {
 function saveBlob(blob, fileName) {
     const objectUrl = URL.createObjectURL(blob);
     const a = document.createElement('a');
-    a.href = objectUrl;
-    a.download = fileName;
-    document.body.appendChild(a);
-    a.click();
-    a.remove();
+    a.href = objectUrl; a.download = fileName;
+    document.body.appendChild(a); a.click(); a.remove();
     setTimeout(() => URL.revokeObjectURL(objectUrl), 1000);
 }
 
 const favKey = () => `47cloud_favorites_${currentUserId}`;
-const loadFavorites = () => {
-    try { favoritesCache = JSON.parse(localStorage.getItem(favKey()) || '[]'); } catch { favoritesCache = []; }
-};
+const loadFavorites = () => { try { favoritesCache = JSON.parse(localStorage.getItem(favKey()) || '[]'); } catch { favoritesCache = []; } };
 const saveFavorites = () => localStorage.setItem(favKey(), JSON.stringify(favoritesCache));
 function toggleFavorite(name) {
     if (favoritesCache.includes(name)) favoritesCache = favoritesCache.filter(f => f !== name);
@@ -102,10 +107,7 @@ function createUploadRow(name) {
     uploadList.appendChild(row);
     return row;
 }
-function setProgress(row, pct) {
-    row.querySelector('.upload-fill').style.width = `${pct}%`;
-    row.querySelector('.upload-pct').textContent = `${Math.round(pct)}%`;
-}
+function setProgress(row, pct) { row.querySelector('.upload-fill').style.width = `${pct}%`; row.querySelector('.upload-pct').textContent = `${Math.round(pct)}%`; }
 function markRow(row, ok, label) { row.classList.add(ok ? 'done' : 'failed'); row.querySelector('.upload-pct').textContent = label; }
 function putWithProgress(url, file, onProgress) {
     return new Promise((resolve, reject) => {
@@ -130,13 +132,9 @@ async function uploadFiles(fileListObj) {
         if (used + file.size > QUOTA_BYTES) { notifications.add(`${file.name} exceeds your 1 GB quota.`, 'error'); continue; }
         const row = createUploadRow(file.name);
         try {
-            const { url } = await api('/.netlify/functions/r2-presign', {
-                action: 'upload', fileName: file.name, userId: user.id, folderId: currentFolderId, fileSize: file.size
-            });
+            const { url } = await api('/.netlify/functions/r2-presign', { action: 'upload', fileName: file.name, userId: user.id, folderId: currentFolderId, fileSize: file.size });
             await putWithProgress(url, file, (p) => setProgress(row, p));
-            markRow(row, true, '100%');
-            used += file.size;
-            succeeded++;
+            markRow(row, true, '100%'); used += file.size; succeeded++;
         } catch (err) { markRow(row, false, 'Failed'); notifications.add(`Failed: ${file.name} — ${err.message}`, 'error'); }
     }
     if (succeeded > 0) { notifications.add(`${succeeded} file(s) uploaded.`, 'success'); loadDirectory(); }
@@ -168,7 +166,6 @@ async function openPreview(fileName) {
 }
 if (previewClose) previewClose.addEventListener('click', () => { previewModal.classList.add('hidden'); previewBody.innerHTML = ''; });
 document.querySelector('.preview-backdrop')?.addEventListener('click', () => { previewModal.classList.add('hidden'); previewBody.innerHTML = ''; });
-document.addEventListener('keydown', (e) => { if (e.key === 'Escape' && !previewModal.classList.contains('hidden')) { previewModal.classList.add('hidden'); previewBody.innerHTML = ''; } });
 
 /* ---------- Multi-Select ---------- */
 function updateBulkBar() {
@@ -185,10 +182,7 @@ function toggleSelection(type, id, name, checkbox) {
     if (checkbox) checkbox.checked = selectedFiles.has(key);
     updateBulkBar();
 }
-function clearSelection() {
-    selectedFiles.clear(); updateBulkBar();
-    ui.fileList.querySelectorAll('.row-checkbox').forEach(cb => cb.checked = false);
-}
+function clearSelection() { selectedFiles.clear(); updateBulkBar(); ui.fileList.querySelectorAll('.row-checkbox').forEach(cb => cb.checked = false); }
 document.getElementById('bulk-clear-btn')?.addEventListener('click', clearSelection);
 document.getElementById('bulk-delete-btn')?.addEventListener('click', async () => {
     if (!confirm(`Move ${selectedFiles.size} items to Trash?`)) return;
@@ -252,8 +246,7 @@ async function exportAllData() {
             saveBlob(await res.blob(), f.name);
             await new Promise(r => setTimeout(r, 400));
         }
-        notifications.hideLoading();
-        notifications.add('Export complete.', 'success');
+        notifications.hideLoading(); notifications.add('Export complete.', 'success');
     } catch (err) { notifications.hideLoading(); notifications.add(`Export failed: ${err.message}`, 'error'); }
 }
 
@@ -316,6 +309,7 @@ export function initStorageEvents() {
         if (!row || !row.dataset.type) return;
         e.preventDefault();
         selectedFile = { name: row.dataset.name, type: row.dataset.type, id: row.dataset.id };
+        window.setLastSelectedFile(selectedFile);
         const isFolder = selectedFile.type === 'folder';
         contextMenu.querySelector('[data-action="open"]').style.display = isFolder ? 'block' : 'none';
         contextMenu.querySelector('[data-action="preview"]').style.display = isFolder ? 'none' : 'block';
@@ -367,6 +361,16 @@ export function initStorageEvents() {
         else if (action === 'favorite') toggleFavorite(btn.dataset.name);
         else if (action === 'download') await downloadFile(btn.dataset.name);
         else if (action === 'delete') row.dataset.type === 'folder' ? await trashFolder(row.dataset.id, btn.dataset.name) : await trashFile(btn.dataset.name);
+    });
+
+    // Keyboard shortcut wiring
+    window.addEventListener('47cloud-rename', (e) => { if (e.detail) renameFile(e.detail); });
+    window.addEventListener('47cloud-delete', (e) => {
+        const item = e.detail;
+        if (item) {
+            if (item.type === 'folder') trashFolder(item.id, item.name);
+            else trashFile(item.name);
+        }
     });
 }
 
@@ -435,7 +439,10 @@ function renderFilteredFiles() {
     if (!ui.fileList) return;
     ui.fileList.innerHTML = '';
     if (!foldersToShow.length && !filesToShow.length) {
-        ui.fileList.innerHTML = '<tr><td colspan="5" class="empty-cell">This folder is empty.</td></tr>';
+        ui.fileList.innerHTML = `<tr><td colspan="5"><div class="empty-state">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2z"></path></svg>
+            <h3>No files here</h3><p>Upload a file or create a folder to get started.</p>
+        </div></td></tr>`;
         document.getElementById('file-count').textContent = '0 items'; return;
     }
     foldersToShow.forEach(folder => {
@@ -444,8 +451,9 @@ function renderFilteredFiles() {
         const isChecked = selectedFiles.has(`folder-${folder.id}`);
         row.innerHTML = `
             <td><input type="checkbox" class="row-checkbox" ${isChecked ? 'checked' : ''}></td>
-            <td class="name-cell"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2z"></path></svg><span>${escapeHtml(folder.name)}</span></td>
-            <td class="muted-cell">-</td><td class="muted-cell">${new Date(folder.created_at).toLocaleDateString()}</td>
+            <td class="name-cell"><svg class="file-icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2"><path d="M22 19a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h5l2 3h9a2 2 0 0 1 2 2z"></path></svg><span>${escapeHtml(folder.name)}</span></td>
+            <td class="muted-cell">-</td>
+            <td class="muted-cell relative-time" title="${new Date(folder.created_at).toLocaleString()}">${window.relativeTime(folder.created_at)}</td>
             <td><button class="action-link danger" data-action="delete" data-name="${escapeHtml(folder.name)}">Delete</button></td>`;
         ui.fileList.appendChild(row);
     });
@@ -455,11 +463,12 @@ function renderFilteredFiles() {
         const isFav = favoritesCache.includes(file.name);
         const isChecked = selectedFiles.has(`file-${file.name}`);
         const sizeKB = file.size ? (file.size / 1024).toFixed(1) : '0.0';
-        const date = file.lastModified ? new Date(file.lastModified).toLocaleDateString() : 'Unknown';
+        const absDate = file.lastModified ? new Date(file.lastModified).toLocaleString() : 'Unknown';
         row.innerHTML = `
             <td><input type="checkbox" class="row-checkbox" ${isChecked ? 'checked' : ''}></td>
-            <td class="name-cell"><button class="fav-btn ${isFav ? 'active' : ''}" data-action="favorite" data-name="${escapeHtml(file.name)}">${isFav ? '★' : '☆'}</button><span>${escapeHtml(file.name)}</span></td>
-            <td>${sizeKB} KB</td><td class="muted-cell">${date}</td>
+            <td class="name-cell">${getFileIcon(file.name)}<button class="fav-btn ${isFav ? 'active' : ''}" data-action="favorite" data-name="${escapeHtml(file.name)}">${isFav ? '★' : '☆'}</button><span>${escapeHtml(file.name)}</span></td>
+            <td>${sizeKB} KB</td>
+            <td class="muted-cell relative-time" title="${absDate}">${file.lastModified ? window.relativeTime(file.lastModified) : 'Unknown'}</td>
             <td><button class="action-link" data-action="download" data-name="${escapeHtml(file.name)}">Download</button><button class="action-link danger" data-action="delete" data-name="${escapeHtml(file.name)}">Delete</button></td>`;
         ui.fileList.appendChild(row);
     });
@@ -470,21 +479,27 @@ function renderTrash() {
     if (!ui.fileList) return;
     ui.fileList.innerHTML = '';
     if (!allFoldersCache.length && !allFilesCache.length) {
-        ui.fileList.innerHTML = '<tr><td colspan="5" class="empty-cell">Trash is empty.</td></tr>';
+        ui.fileList.innerHTML = `<tr><td colspan="5"><div class="empty-state">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5"><polyline points="3 6 5 6 21 6"></polyline><path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6m3 0V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"></path></svg>
+            <h3>Trash is empty</h3><p>Deleted files will appear here.</p>
+        </div></td></tr>`;
         document.getElementById('file-count').textContent = '0 items'; return;
     }
     allFoldersCache.forEach(folder => {
         const row = document.createElement('tr'); row.dataset.type = 'folder'; row.dataset.id = folder.id; row.dataset.name = folder.name;
         row.innerHTML = `
-            <td></td><td class="name-cell"><span>${escapeHtml(folder.name)}</span></td><td class="muted-cell">Folder</td><td class="muted-cell">${new Date(folder.deleted_at).toLocaleDateString()}</td>
+            <td></td><td class="name-cell"><span>${escapeHtml(folder.name)}</span></td><td class="muted-cell">Folder</td>
+            <td class="muted-cell relative-time" title="${new Date(folder.deleted_at).toLocaleString()}">${window.relativeTime(folder.deleted_at)}</td>
             <td><button class="action-link" data-action="restore-folder" data-id="${folder.id}">Restore</button><button class="action-link danger" data-action="delete-folder-forever" data-id="${folder.id}" data-name="${escapeHtml(folder.name)}">Delete Forever</button></td>`;
         ui.fileList.appendChild(row);
     });
     allFilesCache.forEach(file => {
         const row = document.createElement('tr'); row.dataset.type = 'file'; row.dataset.name = file.name;
         const sizeKB = file.size ? (file.size / 1024).toFixed(1) : '0.0';
+        const absDate = file.lastModified ? new Date(file.lastModified).toLocaleString() : 'Unknown';
         row.innerHTML = `
-            <td></td><td class="name-cell"><span>${escapeHtml(file.name)}</span></td><td>${sizeKB} KB</td><td class="muted-cell">${new Date(file.lastModified).toLocaleDateString()}</td>
+            <td></td><td class="name-cell">${getFileIcon(file.name)}<span>${escapeHtml(file.name)}</span></td><td>${sizeKB} KB</td>
+            <td class="muted-cell relative-time" title="${absDate}">${file.lastModified ? window.relativeTime(file.lastModified) : 'Unknown'}</td>
             <td><button class="action-link" data-action="restore" data-name="${escapeHtml(file.name)}">Restore</button><button class="action-link danger" data-action="delete-forever" data-name="${escapeHtml(file.name)}">Delete Forever</button></td>`;
         ui.fileList.appendChild(row);
     });
@@ -630,12 +645,15 @@ async function loadSharedFiles() {
 }
 function renderSharedFiles() {
     if (!ui.fileList) return; ui.fileList.innerHTML = '';
-    if (!sharedFilesCache.length) { ui.fileList.innerHTML = '<tr><td colspan="4" class="empty-cell">No files shared with you.</td></tr>'; document.getElementById('file-count').textContent = '0 files'; return; }
+    if (!sharedFilesCache.length) { ui.fileList.innerHTML = `<tr><td colspan="4"><div class="empty-state">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M17 21v-2a4 4 0 0 0-4-4H5a4 4 0 0 0-4 4v2"></path><circle cx="9" cy="7" r="4"></circle><path d="M23 21v-2a4 4 0 0 0-3-3.87"></path><path d="M16 3.13a4 4 0 0 1 0 7.75"></path></svg>
+        <h3>No files shared with you</h3><p>Files others share will appear here.</p>
+    </div></td></tr>`; document.getElementById('file-count').textContent = '0 files'; return; }
     const now = Date.now();
     sharedFilesCache.forEach(file => {
         const expired = file.expires_at && new Date(file.expires_at).getTime() < now;
         const row = document.createElement('tr');
-        row.innerHTML = `<td class="name-cell">${escapeHtml(file.file_name)}</td><td>-</td><td class="muted-cell">${new Date(file.created_at).toLocaleDateString()}</td>
+        row.innerHTML = `<td class="name-cell">${getFileIcon(file.file_name)}${escapeHtml(file.file_name)}</td><td>-</td><td class="muted-cell relative-time" title="${new Date(file.created_at).toLocaleString()}">${window.relativeTime(file.created_at)}</td>
             <td>${expired ? '<span class="expired-badge">Expired</span>' : `<button class="action-link" data-action="download-shared" data-name="${escapeHtml(file.file_name)}" data-owner="${escapeHtml(file.owner_id)}" data-folder="${escapeHtml(file.folder_id || '')}">Download</button>`}</td>`;
         ui.fileList.appendChild(row);
     });
@@ -648,7 +666,10 @@ async function loadSharedByMe() {
 }
 function renderSharedByMe() {
     if (!ui.fileList) return; ui.fileList.innerHTML = '';
-    if (!sharedByMeCache.length) { ui.fileList.innerHTML = '<tr><td colspan="4" class="empty-cell">You have not shared any files.</td></tr>'; document.getElementById('file-count').textContent = '0 shares'; return; }
+    if (!sharedByMeCache.length) { ui.fileList.innerHTML = `<tr><td colspan="4"><div class="empty-state">
+        <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M22 2L11 13"></path><path d="M22 2l-7 20-4-9-9-4 20-7z"></path></svg>
+        <h3>You haven't shared anything</h3><p>Right-click a file to share it.</p>
+    </div></td></tr>`; document.getElementById('file-count').textContent = '0 shares'; return; }
     const now = Date.now();
     sharedByMeCache.forEach(share => {
         const expired = share.expires_at && new Date(share.expires_at).getTime() < now;
