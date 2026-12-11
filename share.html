@@ -1,0 +1,98 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>47 CLOUD - SHARED FILE</title>
+    <link rel="icon" href="/favicon.svg" type="image/svg+xml">
+    <link rel="stylesheet" href="style.css">
+    <style>
+        body { display: flex; justify-content: center; align-items: center; min-height: 100vh; }
+        .share-card { width: 100%; max-width: 420px; }
+        #share-content { margin-top: 24px; }
+        .share-file-name { font-size: 14px; font-weight: bold; color: var(--text); margin-bottom: 16px; word-break: break-all; text-align: center; }
+    </style>
+</head>
+<body>
+    <div class="auth-card share-card">
+        <h1 class="logo">47 CLOUD</h1>
+        <p class="subtitle">SECURE FILE TRANSFER</p>
+        <div id="share-content">
+            <p class="message" style="text-align: center;">INITIALIZING...</p>
+        </div>
+    </div>
+    <script>
+        const contentDiv = document.getElementById('share-content');
+        const params = new URLSearchParams(window.location.search);
+        const token = params.get('token');
+        let currentPassword = null;
+
+        async function fetchFile() {
+            if (!token) {
+                contentDiv.innerHTML = '<p class="message" style="color: var(--danger); text-align: center;">INVALID LINK.</p>';
+                return;
+            }
+
+            try {
+                const res = await fetch('/.netlify/functions/r2-presign', {
+                    method: 'POST',
+                    headers: { 'Content-Type': 'application/json' },
+                    body: JSON.stringify({ action: 'public-download', share_token: token, password: currentPassword })
+                });
+
+                if (res.status === 403) {
+                    showPasswordPrompt();
+                } else if (res.status === 200) {
+                    const data = await res.json();
+                    showDownloadButton(data.url, data.fileName);
+                } else if (res.status === 404) {
+                    contentDiv.innerHTML = '<p class="message" style="color: var(--danger); text-align: center;">FILE NOT FOUND.</p>';
+                } else if (res.status === 410) {
+                    contentDiv.innerHTML = '<p class="message" style="color: var(--danger); text-align: center;">LINK EXPIRED.</p>';
+                } else {
+                    contentDiv.innerHTML = '<p class="message" style="color: var(--danger); text-align: center;">ERROR LOADING FILE.</p>';
+                }
+            } catch (err) {
+                contentDiv.innerHTML = '<p class="message" style="color: var(--danger); text-align: center;">NETWORK ERROR.</p>';
+            }
+        }
+
+        function showPasswordPrompt() {
+            contentDiv.innerHTML = `
+                <p class="message" style="text-align: center; margin-bottom: 16px;">THIS FILE IS PASSWORD PROTECTED.</p>
+                <label>PASSWORD</label>
+                <input type="password" id="share-password" autocomplete="off">
+                <div class="button-group">
+                    <button class="primary full-width" onclick="submitPassword()">UNLOCK</button>
+                </div>
+                <p id="share-error" class="message" style="color: var(--danger); text-align: center;"></p>
+            `;
+            document.getElementById('share-password').focus();
+        }
+
+        function submitPassword() {
+            const pwd = document.getElementById('share-password').value;
+            if (!pwd) return;
+            currentPassword = pwd;
+            document.getElementById('share-error').textContent = '';
+            fetchFile();
+        }
+
+        function showDownloadButton(url, fileName) {
+            contentDiv.innerHTML = `
+                <p class="share-file-name">${fileName}</p>
+                <div class="button-group">
+                    <a href="${url}" class="primary full-width" style="display: block; text-align: center; padding: 12px 20px; text-decoration: none; border: 1px solid var(--border); background: var(--text); color: var(--bg); font-family: var(--font-mono); font-size: 12px; font-weight: bold; text-transform: uppercase; letter-spacing: 1px;">DOWNLOAD FILE</a>
+                </div>
+            `;
+        }
+
+        // Allow Enter key to submit password
+        document.addEventListener('keydown', (e) => {
+            if (e.key === 'Enter' && document.getElementById('share-password')) submitPassword();
+        });
+
+        fetchFile();
+    </script>
+</body>
+</html>
