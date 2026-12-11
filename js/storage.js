@@ -792,25 +792,42 @@ async function downloadFile(fileName) {
 }
 
 async function getPublicLink(fileName) {
+    const usePassword = confirm('PROTECT THIS LINK WITH A PASSWORD?');
+    let password = null;
+    if (usePassword) {
+        password = prompt('ENTER PASSWORD FOR THIS LINK:');
+        if (!password) { notifications.add('CANCELLED.', 'info'); return; }
+    }
     notifications.showLoading('GENERATING LINK...');
     const { data: { user } } = await db.auth.getUser();
-    try {
-        const { share_token } = await api('/.netlify/functions/r2-presign', { action: 'get-public-link', fileName, userId: user.id, folderId: currentFolderId });
-        const link = `${window.location.origin}/share.html?token=${share_token}`;
-        notifications.hideLoading();
-        const modal = document.createElement('div');
-        modal.className = 'share-modal';
-        modal.innerHTML = `<div class="preview-backdrop"></div><div class="preview-content">
-            <h3>PUBLIC LINK GENERATED</h3>
-            <p class="form-hint">ANYONE WITH THIS LINK CAN DOWNLOAD THIS FILE.</p>
-            <div class="share-link-box">
-                <input type="text" value="${link}" readonly>
-                <button class="primary-btn" onclick="navigator.clipboard.writeText('${link}'); this.textContent='COPIED';">COPY</button>
-            </div>
-            <button class="text-btn" onclick="this.closest('.share-modal').remove()">CLOSE</button>
-        </div>`;
-        document.body.appendChild(modal);
-    } catch (err) { notifications.hideLoading(); notifications.add(`FAILED: ${err.message}`, 'error'); }
+    const filePath = currentFolderId ? `${user.id}/${currentFolderId}/${fileName}` : `${user.id}/${fileName}`;
+    
+    const { data, error } = await db.from('shared_files').insert({
+        owner_id: user.id,
+        shared_with_email: 'public@47cloud.local',
+        file_name: fileName,
+        file_path: filePath,
+        folder_id: currentFolderId,
+        share_password: password,
+        expires_at: null
+    }).select('share_token').single();
+
+    notifications.hideLoading();
+    if (error) { notifications.add(`FAILED: ${error.message}`, 'error'); return; }
+    
+    const link = `${window.location.origin}/share.html?token=${data.share_token}`;
+    const modal = document.createElement('div');
+    modal.className = 'share-modal';
+    modal.innerHTML = `<div class="preview-backdrop"></div><div class="preview-content">
+        <h3>PUBLIC LINK GENERATED</h3>
+        <p class="form-hint">ANYONE WITH THIS LINK CAN DOWNLOAD THIS FILE.</p>
+        <div class="share-link-box">
+            <input type="text" value="${link}" readonly>
+            <button class="primary-btn" onclick="navigator.clipboard.writeText('${link}'); this.textContent='COPIED';">COPY</button>
+        </div>
+        <button class="text-btn" onclick="this.closest('.share-modal').remove()">CLOSE</button>
+    </div>`;
+    document.body.appendChild(modal);
 }
 
 /* ---------- Sharing ---------- */
