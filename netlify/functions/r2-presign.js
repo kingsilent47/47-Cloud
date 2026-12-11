@@ -10,6 +10,7 @@ const R2_ACCOUNT_ID = (process.env.R2_ACCOUNT_ID || "").trim();
 const R2_ACCESS_KEY_ID = (process.env.R2_ACCESS_KEY_ID || "").trim();
 const R2_SECRET_ACCESS_KEY = (process.env.R2_SECRET_ACCESS_KEY || "").trim();
 const R2_BUCKET_NAME = (process.env.R2_BUCKET_NAME || "").trim();
+const TRASH_PREFIX = "__TRASH__";
 
 function makeClient() {
     return new S3Client({
@@ -81,7 +82,7 @@ export async function handler(event) {
         return { statusCode: 401, body: JSON.stringify({ error: "Not authenticated" }) };
     }
 
-    const { action, fileName, userId, folderId, newName } = payload;
+    const { action, fileName, userId, folderId, newName, newFolderId } = payload;
     if (!action || !userId) {
         return { statusCode: 400, body: JSON.stringify({ error: "Missing action or userId" }) };
     }
@@ -109,6 +110,12 @@ export async function handler(event) {
             }), { expiresIn: 3600 });
             return { statusCode: 200, body: JSON.stringify({ url, method: "GET" }) };
         }
+        
+        if (action === "preview") {
+            if (!owns || !fileName) return { statusCode: 403, body: JSON.stringify({ error: "Forbidden" }) };
+            const url = await getSignedUrl(s3, new GetObjectCommand({ Bucket, Key: key }), { expiresIn: 3600 });
+            return { statusCode: 200, body: JSON.stringify({ url, method: "GET" }) };
+        }
 
         if (action === "delete") {
             if (!owns || !fileName) return { statusCode: 403, body: JSON.stringify({ error: "Forbidden" }) };
@@ -127,6 +134,46 @@ export async function handler(event) {
             return { statusCode: 200, body: JSON.stringify({ success: true, key: newKey }) };
         }
 
+        if (action === "move") {
+            if (!owns || !fileName) return { statusCode: 403, body: JSON.stringify({ error: "Forbidden" }) };
+            const targetFolder = newFolderId === "root" ? null : newFolderId;
+            const newKey = targetFolder ? `${userId}/${targetFolder}/${fileName}` : `${userId}/${fileName}`;
+            const copySource = `${Bucket}/${key.split("/").map(encodeURIComponent).join("/")}`;
+            await s3.send(new CopyObjectCommand({ Bucket, Key: newKey, CopySource: copySource }));
+            await s3.send(new DeleteObjectCommand({ Bucket, Key: key }));
+            return { statusCode: 200, body: JSON.stringify({ success: true, key: newKey }) };
+        }
+
+        if (action === "trash") {
+            if (!owns || !fileName) return { statusCode: 403, body: JSON.stringify({ error: "Forbidden" }) };
+            const newKey = `${userId}/${TRASH_PREFIX}/${fileName}`;
+            const copySource = `${Bucket}/${key.split("/").map(encodeURIComponent).join("/")}`;
+            await s3.send(new CopyObjectCommand({ Bucket, Key: newKey, CopySource: copySource }));
+            await s3.send(new DeleteObjectCommand({ Bucket, Key: key }));
+            return { statusCode: 200, body: JSON.stringify({ success: true, key: newKey }) };
+        }
+
+        if (action === "restore") {
+            if (!owns || !fileName) return { statusCode: 403, body: JSON.stringify({ error: "Forbidden" }) };
+            const oldKey = `${userId}/${TRASH_PREFIX}/${fileName}`;
+            const targetFolder = newFolderId === "root" ? null : newFolderId;
+            const newKey = targetFolder ? `${userId}/${targetFolder}/${fileName}` : `${userId}/${fileName}`;
+            const copySource = `${Bucket}/${oldKey.split("/").map(encodeURIComponent).join("/")}`;
+            await s3.send(new CopyObjectCommand({ Bucket, Key: newKey, CopySource: copySource }));
+            await s3.send(new DeleteObjectCommand({ Bucket, Key: oldKey }));
+            return { statusCode: 200, body: JSON.stringify({ success: true, key: newKey }) };
+        }
+
+        if (action === "purge-trash") {
+            if (!owns) return { statusCode: 403, body: JSON.stringify({ error: "Forbidden" }) };
+            const objects = await listAll(s3, Bucket, `${userId}/${TRASH_PREFIX}/`);
+            for (let i = 0; i < objects.length; i += 1000) {
+                const batch = objects.slice(i, i + 1000).map(o => ({ Key: o.Key }));
+                await s3.send(new DeleteObjectsCommand({ Bucket, Delete: { Objects: batch } }));
+            }
+            return { statusCode: 200, body: JSON.stringify({ success: true, deleted: objects.length }) };
+        }
+
         if (action === "delete-folder") {
             if (!owns || !folderId) return { statusCode: 403, body: JSON.stringify({ error: "Forbidden" }) };
             const objects = await listAll(s3, Bucket, `${userId}/${folderId}/`);
@@ -143,7 +190,9 @@ export async function handler(event) {
             return {
                 statusCode: 200,
                 body: JSON.stringify({
-                    objects: objects.map(o => ({ name: o.Key.split("/").pop(), size: o.Size || 0 })),
+                    objects: objects
+                        .filter(o => !o.Key.includes(`/${TRASH_PREFIX}/`))
+                        .map(o => ({ name: o.Key.split("/").pop(), size: o.Size || 0 })),
                 }),
             };
         }
