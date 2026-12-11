@@ -396,3 +396,62 @@ GRID VIEW & SMART FILTERS
 .share-link-box { display: flex; gap: 8px; margin: 16px 0; }
 .share-link-box input { flex: 1; font-size: 11px; }
 .share-link-box button { white-space: nowrap; }
+/* =========================================
+OFFLINE INDICATOR
+========================================= */
+.offline-indicator {
+    position: fixed;
+    top: 0;
+    left: 0;
+    width: 100%;
+    background: var(--warning);
+    color: #000;
+    text-align: center;
+    padding: 8px;
+    font-size: 10px;
+    font-weight: bold;
+    letter-spacing: 2px;
+    z-index: 10000;
+}
+
+/* =========================================
+VERSIONS MODAL & ACTIVITY FEED
+========================================= */
+.version-item {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    padding: 12px;
+    border: 1px solid var(--text-dim);
+    margin-bottom: 8px;
+    background: var(--bg);
+    font-size: 11px;
+}
+.version-item:hover { border-color: var(--text); }
+.version-info { flex: 1; }
+.version-date { color: var(--text-dim); font-size: 10px; margin-top: 4px; }
+.version-size { color: var(--accent); margin-right: 16px; }
+
+.activity-feed-container { max-height: 600px; overflow-y: auto; }
+.activity-item {
+    display: flex;
+    gap: 16px;
+    padding: 16px;
+    border: 1px solid var(--text-dim);
+    margin-bottom: 8px;
+    background: var(--bg);
+}
+.activity-icon-box {
+    width: 32px;
+    height: 32px;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    border: 1px solid var(--accent);
+    color: var(--accent);
+    flex-shrink: 0;
+}
+.activity-details { flex: 1; }
+.activity-text { font-size: 12px; color: var(--text); margin-bottom: 4px; }
+.activity-text strong { color: var(--accent); }
+.activity-meta { font-size: 10px; color: var(--text-dim); }
