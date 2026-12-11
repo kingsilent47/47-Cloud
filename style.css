@@ -503,3 +503,14 @@ PREVIEW MODAL
     height: 70vh;
     border: none;
 }
+/* =========================================
+DANGER ZONE (ACCOUNT DELETION)
+========================================= */
+.settings-card.danger-zone {
+    border-color: var(--danger);
+}
+
+.settings-card.danger-zone h3 {
+    color: var(--danger);
+    border-bottom-color: var(--danger);
+}
