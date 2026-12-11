@@ -32,11 +32,17 @@ const gridViewContainer = document.getElementById('grid-view-container');
 const smartFilters = document.getElementById('smart-filters');
 const filterType = document.getElementById('filter-type');
 const filterSize = document.getElementById('filter-size');
+const offlineIndicator = document.getElementById('offline-indicator');
 
 const previewModal = document.getElementById('preview-modal');
 const previewTitle = document.getElementById('preview-title');
 const previewBody = document.getElementById('preview-body');
 const previewClose = document.getElementById('preview-close');
+
+const versionsModal = document.getElementById('versions-modal');
+const versionsTitle = document.getElementById('versions-title');
+const versionsBody = document.getElementById('versions-body');
+const versionsClose = document.getElementById('versions-close');
 
 const selectAllCheckbox = document.getElementById('select-all-checkbox');
 const bulkActionsBar = document.getElementById('bulk-actions-bar');
@@ -49,7 +55,7 @@ let currentFolderId = null;
 let folderPathCache = [];
 let currentUserId = null;
 let favoritesCache = [];
-let currentViewMode = 'table'; // 'table' or 'grid'
+let currentViewMode = 'table';
 
 let allFilesCache = [];
 let allFoldersCache = [];
@@ -115,6 +121,80 @@ async function generateThumbnail(file) {
     });
 }
 
+/* ---------- IndexedDB Offline Queue ---------- */
+const DB_NAME = '47cloud_offline_db';
+const STORE_NAME = 'uploads';
+let dbInstance = null;
+
+function openDB() {
+    return new Promise((resolve, reject) => {
+        if (dbInstance) return resolve(dbInstance);
+        const request = indexedDB.open(DB_NAME, 1);
+        request.onupgradeneeded = (e) => {
+            const db = e.target.result;
+            if (!db.objectStoreNames.contains(STORE_NAME)) db.createObjectStore(STORE_NAME, { keyPath: 'id', autoIncrement: true });
+        };
+        request.onsuccess = (e) => { dbInstance = e.target.result; resolve(dbInstance); };
+        request.onerror = (e) => reject(e.target.error);
+    });
+}
+
+async function queueUpload(file, userId, folderId) {
+    const db = await openDB();
+    return new Promise((resolve, reject) => {
+        const tx = db.transaction(STORE_NAME, 'readwrite');
+        const store = tx.objectStore(STORE_NAME);
+        const req = store.add({ file, userId, folderId, timestamp: Date.now() });
+        req.onsuccess = () => resolve(req.result);
+        req.onerror = () => reject(req.error);
+    });
+}
+
+async function getQueuedUploads() {
+    const db = await openDB();
+    return new Promise((resolve, reject) => {
+        const tx = db.transaction(STORE_NAME, 'readonly');
+        const store = tx.objectStore(STORE_NAME);
+        const req = store.getAll();
+        req.onsuccess = () => resolve(req.result);
+        req.onerror = () => reject(req.error);
+    });
+}
+
+async function clearQueuedUpload(id) {
+    const db = await openDB();
+    return new Promise((resolve, reject) => {
+        const tx = db.transaction(STORE_NAME, 'readwrite');
+        const store = tx.objectStore(STORE_NAME);
+        const req = store.delete(id);
+        req.onsuccess = () => resolve();
+        req.onerror = () => reject(req.error);
+    });
+}
+
+async function processQueue() {
+    if (navigator.onLine) {
+        offlineIndicator.classList.add('hidden');
+        const queue = await getQueuedUploads();
+        if (queue.length > 0) {
+            notifications.showLoading(`PROCESSING ${queue.length} OFFLINE UPLOADS...`);
+            for (const item of queue) {
+                try {
+                    await uploadFiles([item.file], item.userId, item.folderId, true);
+                    await clearQueuedUpload(item.id);
+                } catch (err) { console.error('Queue item failed:', err); }
+            }
+            notifications.hideLoading();
+            loadDirectory();
+        }
+    } else {
+        offlineIndicator.classList.remove('hidden');
+    }
+}
+
+window.addEventListener('online', processQueue);
+window.addEventListener('offline', () => offlineIndicator.classList.remove('hidden'));
+
 const favKey = () => `47cloud_favorites_${currentUserId}`;
 const loadFavorites = () => { try { favoritesCache = JSON.parse(localStorage.getItem(favKey()) || '[]'); } catch { favoritesCache = []; } };
 const saveFavorites = () => localStorage.setItem(favKey(), JSON.stringify(favoritesCache));
@@ -149,11 +229,21 @@ function putWithProgress(url, file, onProgress) {
         xhr.send(file);
     });
 }
-async function uploadFiles(fileListObj) {
+async function uploadFiles(fileListObj, forceUserId = null, forceFolderId = null, isQueue = false) {
     const files = Array.from(fileListObj || []);
     if (!files.length) return;
     showUploadPanel();
     const { data: { user } } = await db.auth.getUser();
+    const userId = forceUserId || user.id;
+    const folderId = forceFolderId !== undefined ? forceFolderId : currentFolderId;
+    
+    if (!navigator.onLine && !isQueue) {
+        for (const file of files) await queueUpload(file, userId, folderId);
+        notifications.add('OFFLINE. UPLOADS QUEUED.', 'info');
+        processQueue();
+        return;
+    }
+
     let used = allUserFilesCache.reduce((s, f) => s + (f.size || 0), 0);
     let succeeded = 0;
     for (const file of files) {
@@ -161,21 +251,19 @@ async function uploadFiles(fileListObj) {
         if (used + file.size > QUOTA_BYTES) { notifications.add(`${file.name} EXCEEDS YOUR 1 GB QUOTA.`, 'error'); continue; }
         const row = createUploadRow(file.name);
         try {
-            const { url } = await api('/.netlify/functions/r2-presign', { action: 'upload', fileName: file.name, userId: user.id, folderId: currentFolderId, fileSize: file.size });
+            const { url } = await api('/.netlify/functions/r2-presign', { action: 'upload', fileName: file.name, userId: userId, folderId: folderId, fileSize: file.size });
             await putWithProgress(url, file, (p) => setProgress(row, p));
             
-            // Generate and upload thumbnail
             const thumbData = await generateThumbnail(file);
             if (thumbData) {
                 const thumbBlob = await (await fetch(thumbData)).blob();
-                const thumbKey = `${user.id}/${THUMB_PREFIX}/${file.name}.jpg`;
-                const thumbRes = await fetch(url.replace(file.name, `${THUMB_PREFIX}/${file.name}.jpg`), { method: 'PUT', body: thumbBlob, headers: { 'Content-Type': 'image/jpeg' } }).catch(() => null);
+                await fetch(url.replace(file.name, `${THUMB_PREFIX}/${file.name}.jpg`), { method: 'PUT', body: thumbBlob, headers: { 'Content-Type': 'image/jpeg' } }).catch(() => null);
             }
 
             markRow(row, true, '100%'); used += file.size; succeeded++;
         } catch (err) { markRow(row, false, 'FAILED'); notifications.add(`FAILED: ${file.name} - ${err.message}`, 'error'); }
     }
-    if (succeeded > 0) { notifications.add(`${succeeded} FILE(S) UPLOADED.`, 'success'); loadDirectory(); }
+    if (succeeded > 0 && !isQueue) { notifications.add(`${succeeded} FILE(S) UPLOADED.`, 'success'); loadDirectory(); }
 }
 
 /* ---------- Preview Modal ---------- */
@@ -205,6 +293,41 @@ async function openPreview(fileName) {
 if (previewClose) previewClose.addEventListener('click', () => { previewModal.classList.add('hidden'); previewBody.innerHTML = ''; });
 document.querySelector('.preview-backdrop')?.addEventListener('click', () => { previewModal.classList.add('hidden'); previewBody.innerHTML = ''; });
 
+/* ---------- Versions Modal ---------- */
+async function openVersionsModal(fileName) {
+    versionsTitle.textContent = `VERSIONS: ${fileName}`;
+    versionsBody.innerHTML = '<div class="loading-text">LOADING VERSIONS...</div>';
+    versionsModal.classList.remove('hidden');
+    try {
+        const { data: { user } } = await db.auth.getUser();
+        const { versions } = await api('/.netlify/functions/r2-presign', { action: 'get-versions', fileName, userId: user.id });
+        if (!versions.length) { versionsBody.innerHTML = '<p class="message">NO PREVIOUS VERSIONS FOUND.</p>'; return; }
+        versionsBody.innerHTML = versions.map(v => `
+            <div class="version-item">
+                <div class="version-info">
+                    <div>${new Date(v.created_at).toLocaleString()}</div>
+                    <div class="version-size">${(v.size / 1024).toFixed(1)} KB</div>
+                </div>
+                <button class="secondary-btn small-btn" data-action="restore-version" data-id="${v.id}" data-name="${escapeHtml(v.file_name)}">RESTORE</button>
+            </div>
+        `).join('');
+    } catch (err) { versionsBody.innerHTML = `<p>FAILED: ${err.message}</p>`; }
+}
+if (versionsClose) versionsClose.addEventListener('click', () => { versionsModal.classList.add('hidden'); versionsBody.innerHTML = ''; });
+versionsBody.addEventListener('click', async (e) => {
+    const btn = e.target.closest('button');
+    if (!btn || btn.dataset.action !== 'restore-version') return;
+    if (!confirm('RESTORE THIS VERSION? THE CURRENT FILE WILL BE ARCHIVED.')) return;
+    try {
+        const { data: { user } } = await db.auth.getUser();
+        await api('/.netlify/functions/r2-presign', { action: 'restore-version', fileName: btn.dataset.name, versionId: btn.dataset.id, userId: user.id });
+        await logAudit('restore_version', btn.dataset.name);
+        versionsModal.classList.add('hidden');
+        notifications.add('VERSION RESTORED.', 'success');
+        loadDirectory();
+    } catch (err) { notifications.add(`FAILED: ${err.message}`, 'error'); }
+});
+
 /* ---------- Multi-Select ---------- */
 function updateBulkBar() {
     if (selectedFiles.size > 0) { bulkActionsBar.classList.remove('hidden'); selectedCountEl.textContent = `${selectedFiles.size} SELECTED`; }
@@ -222,32 +345,6 @@ function toggleSelection(type, id, name, checkbox) {
 }
 function clearSelection() { selectedFiles.clear(); updateBulkBar(); ui.fileList.querySelectorAll('.row-checkbox').forEach(cb => cb.checked = false); gridViewContainer.querySelectorAll('.grid-checkbox').forEach(cb => cb.checked = false); }
 document.getElementById('bulk-clear-btn')?.addEventListener('click', clearSelection);
-document.getElementById('bulk-zip-btn')?.addEventListener('click', async () => {
-    if (selectedFiles.size === 0) return;
-    notifications.showLoading('PREPARING ZIP...');
-    const zip = new JSZip();
-    const { data: { user } } = await db.auth.getUser();
-    let count = 0;
-    
-    for (const item of selectedFiles.values()) {
-        if (item.type !== 'file') continue;
-        try {
-            const { url } = await api('/.netlify/functions/r2-presign', { action: 'download', fileName: item.name, userId: user.id, folderId: currentFolderId });
-            const res = await fetch(url);
-            if (!res.ok) continue;
-            const blob = await res.blob();
-            zip.file(item.name, blob);
-            count++;
-        } catch (err) { console.error(err); }
-    }
-    
-    if (count === 0) { notifications.hideLoading(); notifications.add('NO FILES ADDED TO ZIP.', 'error'); return; }
-    
-    const content = await zip.generateAsync({ type: 'blob' });
-    saveBlob(content, '47cloud-export.zip');
-    notifications.hideLoading();
-    notifications.add(`ZIP DOWNLOADED (${count} FILES).`, 'success');
-});
 document.getElementById('bulk-delete-btn')?.addEventListener('click', async () => {
     if (!confirm(`MOVE ${selectedFiles.size} ITEMS TO TRASH?`)) return;
     notifications.showLoading('MOVING TO TRASH...');
@@ -277,14 +374,33 @@ document.getElementById('bulk-move-btn')?.addEventListener('click', async () => 
     }
     notifications.hideLoading(); clearSelection(); loadDirectory();
 });
+document.getElementById('bulk-zip-btn')?.addEventListener('click', async () => {
+    if (selectedFiles.size === 0) return;
+    notifications.showLoading('PREPARING ZIP...');
+    const zip = new JSZip();
+    const { data: { user } } = await db.auth.getUser();
+    let count = 0;
+    for (const item of selectedFiles.values()) {
+        if (item.type !== 'file') continue;
+        try {
+            const { url } = await api('/.netlify/functions/r2-presign', { action: 'download', fileName: item.name, userId: user.id, folderId: currentFolderId });
+            const res = await fetch(url);
+            if (!res.ok) continue;
+            zip.file(item.name, await res.blob());
+            count++;
+        } catch (err) { console.error(err); }
+    }
+    if (count === 0) { notifications.hideLoading(); notifications.add('NO FILES ADDED TO ZIP.', 'error'); return; }
+    const content = await zip.generateAsync({ type: 'blob' });
+    saveBlob(content, '47cloud-export.zip');
+    notifications.hideLoading();
+    notifications.add(`ZIP DOWNLOADED (${count} FILES).`, 'success');
+});
 selectAllCheckbox?.addEventListener('change', (e) => {
     const rows = currentViewMode === 'table' ? ui.fileList.querySelectorAll('tr[data-type]') : gridViewContainer.querySelectorAll('.grid-item[data-type]');
     rows.forEach(row => {
         const cb = row.querySelector('.row-checkbox') || row.querySelector('.grid-checkbox');
-        const type = row.dataset.type;
-        const id = row.dataset.id;
-        const name = row.dataset.name;
-        toggleSelection(type, id, name, cb);
+        toggleSelection(row.dataset.type, row.dataset.id, row.dataset.name, cb);
         cb.checked = e.target.checked;
     });
     updateBulkBar();
@@ -356,6 +472,7 @@ if (filterSize) filterSize.addEventListener('change', () => renderFilteredFiles(
 /* ---------- Events ---------- */
 export function initStorageEvents() {
     notifications.init();
+    processQueue(); // Check for offline uploads on load
     uploadBtn.addEventListener('click', () => fileInput.click());
     if (quickUploadBtn) quickUploadBtn.addEventListener('click', () => fileInput.click());
     if (newFolderBtn) newFolderBtn.addEventListener('click', () => createFolder());
@@ -390,16 +507,17 @@ export function initStorageEvents() {
         item.classList.add('active');
         currentView = view; currentFolderId = null; folderPathCache = []; clearSelection();
         renderBreadcrumbs();
-        filterTabs.classList.toggle('hidden', view === 'trash' || view === 'shared' || view === 'shared-out' || view === 'recent');
+        filterTabs.classList.toggle('hidden', view === 'trash' || view === 'shared' || view === 'shared-out' || view === 'recent' || view === 'activity');
         if (view === 'shared') { currentViewTitle.textContent = 'SHARED WITH ME'; await loadSharedFiles(); }
         else if (view === 'shared-out') { currentViewTitle.textContent = 'SHARED BY ME'; await loadSharedByMe(); }
         else if (view === 'trash') { currentViewTitle.textContent = 'TRASH'; await loadTrash(); }
         else if (view === 'recent') { currentViewTitle.textContent = 'RECENT FILES'; await loadRecentFiles(); }
+        else if (view === 'activity') { currentViewTitle.textContent = 'ACTIVITY LOG'; await loadActivity(); }
         else { currentViewTitle.textContent = view === 'favorites' ? 'FAVORITES' : 'ALL FILES'; await loadDirectory(); }
     }));
 
     ui.fileList.addEventListener('contextmenu', (e) => {
-        if (['shared', 'shared-out', 'trash', 'recent'].includes(currentView)) return;
+        if (['shared', 'shared-out', 'trash', 'recent', 'activity'].includes(currentView)) return;
         const row = e.target.closest('tr');
         if (!row || !row.dataset.type) return;
         e.preventDefault();
@@ -412,6 +530,7 @@ export function initStorageEvents() {
         contextMenu.querySelector('[data-action="share"]').style.display = isFolder ? 'none' : 'block';
         contextMenu.querySelector('[data-action="public-share"]').style.display = isFolder ? 'none' : 'block';
         contextMenu.querySelector('[data-action="favorite"]').style.display = isFolder ? 'none' : 'block';
+        contextMenu.querySelector('[data-action="versions"]').style.display = isFolder ? 'none' : 'block';
         contextMenu.querySelector('[data-action="favorite"]').textContent = favoritesCache.includes(selectedFile.name) ? 'REMOVE FROM FAVORITES' : 'ADD TO FAVORITES';
         contextMenu.classList.remove('hidden');
         const rect = contextMenu.getBoundingClientRect();
@@ -431,6 +550,7 @@ export function initStorageEvents() {
         else if (action === 'favorite') toggleFavorite(selectedFile.name);
         else if (action === 'share') await shareFile(selectedFile.name);
         else if (action === 'public-share') await getPublicLink(selectedFile.name);
+        else if (action === 'versions') openVersionsModal(selectedFile.name);
         else if (action === 'rename') selectedFile.type === 'folder' ? await renameFolder(selectedFile.id, selectedFile.name) : await renameFile(selectedFile.name);
         else if (action === 'delete') selectedFile.type === 'folder' ? await trashFolder(selectedFile.id, selectedFile.name) : await trashFile(selectedFile.name);
     });
@@ -525,6 +645,41 @@ async function loadRecentFiles() {
         notifications.hideLoading();
         renderFilteredFiles();
     } catch (error) { notifications.hideLoading(); notifications.add(`FAILED TO LOAD: ${error.message}`, 'error'); }
+}
+
+async function loadActivity() {
+    const { data: { user } } = await db.auth.getUser();
+    if (!user) return;
+    currentUserId = user.id;
+    notifications.showLoading('LOADING ACTIVITY...');
+    try {
+        const { data, error } = await db.from('audit_log').select('*').eq('user_id', user.id).order('created_at', { ascending: false }).limit(50);
+        notifications.hideLoading();
+        if (error) throw error;
+        renderActivity(data || []);
+    } catch (err) { notifications.hideLoading(); notifications.add(`FAILED TO LOAD: ${err.message}`, 'error'); }
+}
+
+function renderActivity(items) {
+    if (!ui.fileList) return;
+    ui.fileList.innerHTML = '';
+    if (!items.length) {
+        ui.fileList.innerHTML = `<tr><td colspan="5"><div class="empty-state">
+            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5"><polyline points="22 12 18 12 15 21 9 3 6 12 2 12"></polyline></svg>
+            <h3>NO ACTIVITY YET</h3><p>YOUR ACTIONS WILL APPEAR HERE.</p>
+        </div></td></tr>`;
+        document.getElementById('file-count').textContent = '0 ITEMS'; return;
+    }
+    items.forEach(item => {
+        const row = document.createElement('tr');
+        row.innerHTML = `
+            <td></td>
+            <td class="name-cell"><strong>${item.action.replace('_', ' ').toUpperCase()}</strong></td>
+            <td colspan="2" class="muted-cell">${escapeHtml(item.target || '')}</td>
+            <td class="muted-cell relative-time" title="${new Date(item.created_at).toLocaleString()}">${window.relativeTime(item.created_at)}</td>`;
+        ui.fileList.appendChild(row);
+    });
+    document.getElementById('file-count').textContent = `${items.length} ITEMS`;
 }
 
 async function refreshUsage() {
@@ -723,7 +878,7 @@ function navigateToFolder(folderId, folderName) { currentFolderId = folderId; fo
 function navigateToBreadcrumb(index) { currentFolderId = index === -1 ? null : folderPathCache[index].id; folderPathCache = index === -1 ? [] : folderPathCache.slice(0, index + 1); renderBreadcrumbs(); loadDirectory(); }
 function renderBreadcrumbs() {
     if (!breadcrumbsContainer) return; breadcrumbsContainer.innerHTML = '';
-    if (['shared', 'shared-out', 'trash', 'recent'].includes(currentView)) { breadcrumbsContainer.classList.add('hidden'); return; }
+    if (['shared', 'shared-out', 'trash', 'recent', 'activity'].includes(currentView)) { breadcrumbsContainer.classList.add('hidden'); return; }
     breadcrumbsContainer.classList.remove('hidden');
     const rootBtn = document.createElement('button'); rootBtn.className = `breadcrumb-item ${currentFolderId === null ? 'active' : ''}`; rootBtn.textContent = 'ROOT'; rootBtn.onclick = () => navigateToBreadcrumb(-1); breadcrumbsContainer.appendChild(rootBtn);
     folderPathCache.forEach((folder, index) => {
