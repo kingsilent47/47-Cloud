@@ -191,6 +191,34 @@
                         <p id="password-message" class="message"></p>
                     </form>
                 </div>
+                <div class="settings-card">
+                    <h3>Two-Factor Authentication</h3>
+                    <p class="form-hint" id="mfa-status">Checking 2FA status...</p>
+                    <div class="button-group">
+                        <button type="button" id="mfa-enroll-btn" class="primary-btn hidden">Enable 2FA</button>
+                        <button type="button" id="mfa-unenroll-btn" class="secondary-btn hidden">Disable 2FA</button>
+                    </div>
+                    <div id="mfa-enroll-box" class="mfa-enroll-box hidden">
+                        <p class="form-hint">Add this secret to your authenticator app, then enter the 6-digit code:</p>
+                        <p id="mfa-secret" class="mfa-secret"></p>
+                        <div class="form-group">
+                            <label for="mfa-code">Verification Code</label>
+                            <input type="text" id="mfa-code" inputmode="numeric" autocomplete="one-time-code" maxlength="6">
+                        </div>
+                        <button type="button" id="mfa-verify-btn" class="primary-btn">Verify and Enable</button>
+                        <button type="button" id="mfa-cancel-btn" class="text-btn">Cancel</button>
+                    </div>
+                </div>
+                <div class="settings-card">
+                    <h3>Export My Data</h3>
+                    <p class="form-hint">Download every file in your storage to this device, one by one.</p>
+                    <button type="button" id="export-data-btn" class="secondary-btn">Export All Files</button>
+                </div>
+                <div class="settings-card danger-zone">
+                    <h3>Danger Zone</h3>
+                    <p class="form-hint">Permanently delete your account, all folders, shares, notifications, and every stored file. This cannot be undone.</p>
+                    <button type="button" id="delete-account-btn" class="danger-btn">Delete My Account</button>
+                </div>
             </div>
 
             <div class="dashboard-grid">
