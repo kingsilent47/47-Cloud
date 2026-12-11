@@ -222,6 +222,32 @@ function toggleSelection(type, id, name, checkbox) {
 }
 function clearSelection() { selectedFiles.clear(); updateBulkBar(); ui.fileList.querySelectorAll('.row-checkbox').forEach(cb => cb.checked = false); gridViewContainer.querySelectorAll('.grid-checkbox').forEach(cb => cb.checked = false); }
 document.getElementById('bulk-clear-btn')?.addEventListener('click', clearSelection);
+document.getElementById('bulk-zip-btn')?.addEventListener('click', async () => {
+    if (selectedFiles.size === 0) return;
+    notifications.showLoading('PREPARING ZIP...');
+    const zip = new JSZip();
+    const { data: { user } } = await db.auth.getUser();
+    let count = 0;
+    
+    for (const item of selectedFiles.values()) {
+        if (item.type !== 'file') continue;
+        try {
+            const { url } = await api('/.netlify/functions/r2-presign', { action: 'download', fileName: item.name, userId: user.id, folderId: currentFolderId });
+            const res = await fetch(url);
+            if (!res.ok) continue;
+            const blob = await res.blob();
+            zip.file(item.name, blob);
+            count++;
+        } catch (err) { console.error(err); }
+    }
+    
+    if (count === 0) { notifications.hideLoading(); notifications.add('NO FILES ADDED TO ZIP.', 'error'); return; }
+    
+    const content = await zip.generateAsync({ type: 'blob' });
+    saveBlob(content, '47cloud-export.zip');
+    notifications.hideLoading();
+    notifications.add(`ZIP DOWNLOADED (${count} FILES).`, 'success');
+});
 document.getElementById('bulk-delete-btn')?.addEventListener('click', async () => {
     if (!confirm(`MOVE ${selectedFiles.size} ITEMS TO TRASH?`)) return;
     notifications.showLoading('MOVING TO TRASH...');
