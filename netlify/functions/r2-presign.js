@@ -37,10 +37,14 @@ async function getCaller(event) {
 
 async function isSharedWith(caller, ownerId, fileName, folderId, token) {
     const folderFilter = folderId ? `folder_id=eq.${folderId}` : "folder_id=is.null";
+    const now = new Date().toISOString();
+    const orFilter = `(expires_at.is.null,expires_at.gt.${now})`;
     const url = `${SUPABASE_URL}/rest/v1/shared_files?owner_id=eq.${ownerId}` +
         `&file_name=eq.${encodeURIComponent(fileName)}` +
         `&shared_with_email=eq.${encodeURIComponent(caller.email)}` +
-        `&${folderFilter}&select=id`;
+        `&${folderFilter}` +
+        `&or=${encodeURIComponent(orFilter)}` +
+        `&select=id`;
     const res = await fetch(url, {
         headers: { apikey: SUPABASE_ANON_KEY, Authorization: `Bearer ${token}` },
     });
@@ -98,7 +102,7 @@ export async function handler(event) {
         if (action === "download") {
             if (!fileName) return { statusCode: 400, body: JSON.stringify({ error: "Missing fileName" }) };
             const allowed = owns || await isSharedWith(caller, userId, fileName, folderId || null, token);
-            if (!allowed) return { statusCode: 403, body: JSON.stringify({ error: "Forbidden" }) };
+            if (!allowed) return { statusCode: 403, body: JSON.stringify({ error: "Forbidden or share expired" }) };
             const url = await getSignedUrl(s3, new GetObjectCommand({
                 Bucket, Key: key,
                 ResponseContentDisposition: `attachment; filename*=UTF-8''${encodeURIComponent(fileName)}`,
