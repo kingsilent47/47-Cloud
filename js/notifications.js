@@ -47,15 +47,31 @@ export const notifications = {
             .eq('user_id', notifications.userId)
             .order('created_at', { ascending: false })
             .limit(50);
+        const { data: audit } = await db.from('audit_log')
+            .select('*')
+            .eq('user_id', notifications.userId)
+            .eq('action', 'shared_download')
+            .order('created_at', { ascending: false })
+            .limit(20);
+
+        const items = [
+            ...(data || []).map(r => ({ message: r.message, type: r.type, created_at: r.created_at })),
+            ...(audit || []).map(r => ({
+                message: `Your file "${r.target}" was downloaded by ${r.actor_email}`,
+                type: 'info',
+                created_at: r.created_at,
+            })),
+        ].sort((a, b) => new Date(b.created_at) - new Date(a.created_at)).slice(0, 50);
+
         notifications.loaded = true;
         notifications.list.innerHTML = '';
-        if (!data || !data.length) {
+        if (!items.length) {
             notifications.list.innerHTML = '<div class="notification-empty">No new notifications</div>';
             notifications.updateBadge(0);
             return;
         }
-        data.slice().reverse().forEach(row => notifications.renderItem(row.message, row.type, row.created_at, false));
-        notifications.updateBadge(data.length);
+        items.slice().reverse().forEach(row => notifications.renderItem(row.message, row.type, row.created_at, false));
+        notifications.updateBadge(items.length);
     },
 
     renderItem(message, type, createdAt, prepend = true) {
@@ -96,13 +112,10 @@ export const notifications = {
     },
 
     async clear() {
-        if (notifications.list) {
-            notifications.list.innerHTML = '<div class="notification-empty">No new notifications</div>';
-            notifications.updateBadge(0);
-        }
         if (notifications.userId) {
             await db.from('notifications').delete().eq('user_id', notifications.userId);
         }
+        await notifications.load();
     },
 
     showLoading: (message = 'Processing...') => {
