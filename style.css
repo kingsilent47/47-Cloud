@@ -229,3 +229,135 @@ tr:last-child td { border-bottom: none; }
 .google-btn:hover {
     background: var(--hover);
 }
+/* =========================================
+AUTH PAGES (SPLIT SIGN IN / REGISTER)
+========================================= */
+.full-width {
+    width: 100%;
+}
+
+.link-btn {
+    background: none;
+    border: none;
+    color: var(--text);
+    font-weight: 600;
+    text-decoration: underline;
+    cursor: pointer;
+    padding: 0;
+    font-size: 14px;
+    border-radius: 0;
+}
+
+.link-btn:hover {
+    color: var(--muted);
+    background: none;
+}
+
+.auth-switch {
+    margin-top: 24px;
+    text-align: center;
+    font-size: 14px;
+    color: var(--muted);
+}
+
+/* =========================================
+UPLOAD PROGRESS PANEL
+========================================= */
+.upload-panel {
+    position: fixed;
+    bottom: 24px;
+    right: 24px;
+    width: 340px;
+    background: var(--surface);
+    border: 1px solid var(--border);
+    box-shadow: 0 8px 24px rgba(0,0,0,0.08);
+    z-index: 1500;
+}
+
+.upload-panel-header {
+    display: flex;
+    justify-content: space-between;
+    align-items: center;
+    padding: 12px 16px;
+    border-bottom: 1px solid var(--border);
+}
+
+.upload-panel-header h3 {
+    font-size: 13px;
+    font-weight: 600;
+    margin: 0;
+}
+
+.upload-list {
+    max-height: 240px;
+    overflow-y: auto;
+}
+
+.upload-row {
+    padding: 10px 16px;
+    border-bottom: 1px solid var(--border);
+}
+
+.upload-row:last-child {
+    border-bottom: none;
+}
+
+.upload-row-top {
+    display: flex;
+    justify-content: space-between;
+    gap: 12px;
+    font-size: 12px;
+    margin-bottom: 6px;
+}
+
+.upload-name {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+.upload-pct {
+    color: var(--muted);
+    white-space: nowrap;
+}
+
+.upload-bar {
+    height: 4px;
+    background: var(--border);
+}
+
+.upload-fill {
+    height: 100%;
+    width: 0%;
+    background: var(--text);
+    transition: width 0.15s linear;
+}
+
+.upload-row.done .upload-pct {
+    color: var(--text);
+}
+
+.upload-row.failed .upload-pct {
+    color: var(--danger);
+}
+
+/* =========================================
+DRAG & DROP TARGET
+========================================= */
+.files-card.dragover {
+    outline: 2px dashed var(--text);
+    outline-offset: -8px;
+}
+
+/* =========================================
+EXPIRED SHARE BADGE
+========================================= */
+.expired-badge {
+    display: inline-block;
+    padding: 2px 8px;
+    border: 1px solid var(--border);
+    color: var(--muted);
+    font-size: 11px;
+    text-transform: uppercase;
+    letter-spacing: 0.05em;
+}
