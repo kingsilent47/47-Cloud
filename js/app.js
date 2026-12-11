@@ -2,7 +2,108 @@ import { db } from './config.js';
 import { checkSession, initAuthEvents } from './auth.js';
 import { initStorageEvents, loadDirectory } from './storage.js';
 
+/* ---------- Relative Timestamp Helper (global) ---------- */
+window.relativeTime = (dateInput) => {
+    if (!dateInput) return 'Unknown';
+    const date = new Date(dateInput);
+    const now = Date.now();
+    const diff = now - date.getTime();
+    const seconds = Math.floor(diff / 1000);
+    const minutes = Math.floor(seconds / 60);
+    const hours = Math.floor(minutes / 60);
+    const days = Math.floor(hours / 24);
+    if (seconds < 60) return 'just now';
+    if (minutes < 60) return `${minutes}m ago`;
+    if (hours < 24) return `${hours}h ago`;
+    if (days === 1) return 'yesterday';
+    if (days < 7) return `${days}d ago`;
+    return date.toLocaleDateString(undefined, { month: 'short', day: 'numeric', year: date.getFullYear() !== new Date().getFullYear() ? 'numeric' : undefined });
+};
+
+/* ---------- Dark Mode ---------- */
+const THEME_KEY = '47cloud_theme';
+const themeToggleBtn = document.getElementById('theme-toggle-btn');
+const themeToggleIcon = document.getElementById('theme-toggle-icon');
+const themeToggleText = document.getElementById('theme-toggle-text');
+const themeColorMeta = document.getElementById('theme-color-meta');
+
+function applyTheme(theme) {
+    const isDark = theme === 'dark';
+    document.body.classList.toggle('dark', isDark);
+    if (themeColorMeta) themeColorMeta.content = isDark ? '#0a0a0a' : '#fafafa';
+    if (themeToggleIcon) themeToggleIcon.textContent = isDark ? '☀️' : '🌙';
+    if (themeToggleText) themeToggleText.textContent = isDark ? 'Enable Light Mode' : 'Enable Dark Mode';
+}
+
+function initTheme() {
+    const stored = localStorage.getItem(THEME_KEY);
+    if (stored) { applyTheme(stored); return; }
+    const prefersDark = window.matchMedia && window.matchMedia('(prefers-color-scheme: dark)').matches;
+    applyTheme(prefersDark ? 'dark' : 'light');
+}
+
+if (themeToggleBtn) {
+    themeToggleBtn.addEventListener('click', () => {
+        const isDark = document.body.classList.contains('dark');
+        const newTheme = isDark ? 'light' : 'dark';
+        localStorage.setItem(THEME_KEY, newTheme);
+        applyTheme(newTheme);
+    });
+}
+
+/* ---------- Keyboard Shortcuts ---------- */
+let lastSelectedFile = null;
+window.setLastSelectedFile = (file) => { lastSelectedFile = file; };
+
+document.addEventListener('keydown', (e) => {
+    const tag = document.activeElement?.tagName;
+    const isTyping = tag === 'INPUT' || tag === 'TEXTAREA' || document.activeElement?.isContentEditable;
+
+    // Search focus: "/" or Ctrl+K (not while typing)
+    if (!isTyping && (e.key === '/' || (e.ctrlKey && e.key.toLowerCase() === 'k'))) {
+        e.preventDefault();
+        const searchInput = document.getElementById('search-input');
+        if (searchInput && !document.getElementById('dashboard-section')?.classList.contains('hidden')) {
+            searchInput.focus();
+        }
+        return;
+    }
+
+    // Escape: close overlays
+    if (e.key === 'Escape') {
+        const previewModal = document.getElementById('preview-modal');
+        const contextMenu = document.getElementById('context-menu');
+        const notificationDropdown = document.getElementById('notification-dropdown');
+        if (previewModal && !previewModal.classList.contains('hidden')) {
+            previewModal.classList.add('hidden');
+            const previewBody = document.getElementById('preview-body');
+            if (previewBody) previewBody.innerHTML = '';
+        } else if (contextMenu && !contextMenu.classList.contains('hidden')) {
+            contextMenu.classList.add('hidden');
+        } else if (notificationDropdown && !notificationDropdown.classList.contains('hidden')) {
+            notificationDropdown.classList.add('hidden');
+        }
+        return;
+    }
+
+    // F2: rename last selected file (not while typing)
+    if (e.key === 'F2' && !isTyping && lastSelectedFile && lastSelectedFile.type === 'file') {
+        e.preventDefault();
+        const event = new CustomEvent('47cloud-rename', { detail: lastSelectedFile.name });
+        window.dispatchEvent(event);
+        return;
+    }
+
+    // Delete: delete last selected item (not while typing, not in trash view)
+    if (e.key === 'Delete' && !isTyping && lastSelectedFile) {
+        e.preventDefault();
+        const event = new CustomEvent('47cloud-delete', { detail: lastSelectedFile });
+        window.dispatchEvent(event);
+    }
+});
+
 document.addEventListener('DOMContentLoaded', async () => {
+    initTheme();
     initStorageEvents();
     initAuthEvents(loadDirectory);
 
@@ -137,19 +238,15 @@ document.addEventListener('DOMContentLoaded', async () => {
             if (!code) return;
             mfaVerifyBtn.textContent = 'Verifying...';
             try {
-                const { data: challengeData, error: challengeError } = await db.auth.mfa.challenge({
-                    factorId: currentFactorId
-                });
+                const { data: challengeData, error: challengeError } = await db.auth.mfa.challenge({ factorId: currentFactorId });
                 if (challengeError) throw challengeError;
                 currentChallengeId = challengeData.id;
-
                 const { error: verifyError } = await db.auth.mfa.verify({
                     factorId: currentFactorId,
                     challengeId: currentChallengeId,
                     code: code
                 });
                 if (verifyError) throw verifyError;
-
                 mfaEnrollBox.classList.add('hidden');
                 mfaCode.value = '';
                 alert('2FA enabled successfully!');
@@ -215,7 +312,7 @@ async function loadUserSettings() {
     if (user && emailInput) {
         emailInput.value = user.email;
     }
-    
+
     // Refresh MFA status when settings are opened
     try {
         const { data } = await db.auth.mfa.listFactors();
